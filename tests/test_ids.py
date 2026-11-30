@@ -48,9 +48,9 @@ def test_unassigned_ids_are_empty(sample_resume):
 
 def test_job_ids(sample_job):
     j = assign_job_ids(sample_job)
-    assert [r.id for r in j.must_have_skills] == ["must0", "must1"]
+    assert [r.id for r in j.must_have_skills] == ["must_hard0", "must_hard1", "must_soft2"]
     assert [r.id for r in j.nice_to_have_skills] == ["nice0"]
-    assert collect_requirement_ids(j) == {"must0", "must1", "nice0"}
+    assert collect_requirement_ids(j) == {"must_hard0", "must_hard1", "must_soft2", "nice0"}
 
 
 def test_rewrite_ids():

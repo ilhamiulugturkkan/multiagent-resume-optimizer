@@ -1,7 +1,7 @@
 import pytest
 from backend.schemas import (
     Resume, ContactInfo, Summary, ExperienceEntry, EducationEntry,
-    ProjectEntry, BulletPoint, JobPosting,
+    ProjectEntry, BulletPoint, JobPosting, SkillBulletPoint,
 )
 
 
@@ -40,7 +40,11 @@ def sample_job() -> JobPosting:
     return JobPosting(
         title="ML Engineer",
         company="Acme",
-        must_have_skills=[BulletPoint(text="PyTorch"), BulletPoint(text="SQL")],
-        nice_to_have_skills=[BulletPoint(text="Docker")],
+        must_have_skills=[
+            SkillBulletPoint(kind="hard", text="PyTorch"),
+            SkillBulletPoint(kind="hard", text="SQL"),
+            SkillBulletPoint(kind="soft", text="Communication"),
+        ],
+        nice_to_have_skills=[SkillBulletPoint(kind="hard", text="Docker")],
         keywords=["pytorch", "sql"],
     )

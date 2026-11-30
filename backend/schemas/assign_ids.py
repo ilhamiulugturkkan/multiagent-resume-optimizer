@@ -22,7 +22,10 @@ def assign_resume_ids(resume: Resume) -> Resume:
 
 def assign_job_ids(job: JobPosting) -> JobPosting:
     for i, r in enumerate(job.must_have_skills):
-        r.id = f"must{i}"
+        if r.kind == "hard":
+            r.id = f"must_hard{i}"
+        else:
+            r.id = f"must_soft{i}"
     for i, r in enumerate(job.nice_to_have_skills):
         r.id = f"nice{i}"
     return job
