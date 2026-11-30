@@ -1,0 +1,147 @@
+{
+  "p01": {
+    "must_haves": [
+      "5+ years backend development",
+      "Python, Node.js or Go",
+      "Backend framework (Django, Flask, Express.js or NestJS)",
+      "REST and GraphQL API design",
+      "SQL/NoSQL databases (PostgreSQL, MySQL, MongoDB, Redis)",
+      "Messaging systems (Kafka, RabbitMQ or AWS SQS)",
+      "AWS/GCP, Docker and Kubernetes",
+      "CI/CD (Jenkins or GitLab CI)",
+      "Automated testing (PyTest, JUnit, Postman, JMeter)",
+      "Security (OAuth2, JWT, encryption)",
+      "Microservices and distributed systems",
+      "Mentoring junior engineers"
+    ],
+    "supported": [],
+    "unsupported": [
+      "5+ years backend development",
+      "Python, Node.js or Go",
+      "Backend framework (Django, Flask, Express.js or NestJS)",
+      "REST and GraphQL API design",
+      "SQL/NoSQL databases (PostgreSQL, MySQL, MongoDB, Redis)",
+      "Messaging systems (Kafka, RabbitMQ or AWS SQS)",
+      "AWS/GCP, Docker and Kubernetes",
+      "CI/CD (Jenkins or GitLab CI)",
+      "Automated testing (PyTest, JUnit, Postman, JMeter)",
+      "Security (OAuth2, JWT, encryption)",
+      "Microservices and distributed systems",
+      "Mentoring junior engineers"
+    ]
+  },
+  "p07": {
+    "must_haves": [
+      "5+ years professional Python development",
+      "Strong Python proficiency",
+      "Django, Flask or FastAPI",
+      "REST APIs and microservices",
+      "SQL databases (PostgreSQL or MySQL)",
+      "Git",
+      "Cloud (AWS, Azure or GCP)",
+      "Docker",
+      "CI/CD pipelines",
+      "Data structures, algorithms and OOP",
+      "Problem-solving and communication"
+    ],
+    "supported": [
+      "Git",
+      "Cloud (AWS, Azure or GCP)",
+      "Docker",
+      "CI/CD pipelines",
+      "Problem-solving and communication"
+    ],
+    "unsupported": [
+      "5+ years professional Python development",
+      "Strong Python proficiency",
+      "Django, Flask or FastAPI",
+      "REST APIs and microservices",
+      "SQL databases (PostgreSQL or MySQL)",
+      "Data structures, algorithms and OOP"
+    ]
+  },
+  "p08": {
+    "must_haves": [
+      "3+ years software engineering or automation (AI or backend focus)",
+      "OpenAI / Claude LLM APIs",
+      "Agent frameworks (LangChain, LlamaIndex or AutoGen)",
+      "Python or Node.js",
+      "REST APIs and webhooks",
+      "SQL/NoSQL databases",
+      "Vector stores (Pinecone, Weaviate, Qdrant or Chroma)",
+      "Explaining technical work to non-technical stakeholders"
+    ],
+    "supported": [
+      "3+ years software engineering or automation (AI or backend focus)",
+      "Python or Node.js",
+      "Explaining technical work to non-technical stakeholders"
+    ],
+    "unsupported": [
+      "OpenAI / Claude LLM APIs",
+      "Agent frameworks (LangChain, LlamaIndex or AutoGen)",
+      "REST APIs and webhooks",
+      "SQL/NoSQL databases",
+      "Vector stores (Pinecone, Weaviate, Qdrant or Chroma)"
+    ]
+  },
+  "p14": {
+    "must_haves": [
+      "Basic web technologies (HTML, CSS, JavaScript)",
+      "Demonstrated Java experience",
+      "Object-oriented concepts",
+      "Linux / bash familiarity",
+      "Relevant professional experience (internship, co-op or developer role)",
+      "BS in Computer Science or related (or 4+ years relevant experience)"
+    ],
+    "supported": [
+      "Basic web technologies (HTML, CSS, JavaScript)",
+      "Demonstrated Java experience",
+      "Object-oriented concepts",
+      "Relevant professional experience (internship, co-op or developer role)",
+      "BS in Computer Science or related (or 4+ years relevant experience)"
+    ],
+    "unsupported": [
+      "Linux / bash familiarity"
+    ]
+  },
+  "p15": {
+    "must_haves": [
+      "Shipped software in TypeScript or JavaScript",
+      "Full-stack reasoning (UI, API and data)",
+      "Clear, readable code and code review",
+      "Communication with non-engineers",
+      "Curiosity about the financial domain",
+      "Comfort using LLM coding assistants"
+    ],
+    "supported": [
+      "Shipped software in TypeScript or JavaScript",
+      "Full-stack reasoning (UI, API and data)",
+      "Clear, readable code and code review",
+      "Communication with non-engineers",
+      "Curiosity about the financial domain"
+    ],
+    "unsupported": [
+      "Comfort using LLM coding assistants"
+    ]
+  },
+  "p16": {
+    "must_haves": [
+      "Shipped software in TypeScript or JavaScript",
+      "Full-stack reasoning (UI, API and data)",
+      "Clear, readable code and code review",
+      "Communication with non-engineers",
+      "Curiosity about the financial domain",
+      "Comfort using LLM coding assistants"
+    ],
+    "supported": [
+      "Shipped software in TypeScript or JavaScript",
+      "Full-stack reasoning (UI, API and data)",
+      "Communication with non-engineers",
+      "Curiosity about the financial domain",
+      "Comfort using LLM coding assistants"
+    ],
+    "unsupported": [
+      "Clear, readable code and code review"
+    ]
+  }
+}
