@@ -35,7 +35,7 @@ def test_duplicate_ids_are_flagged(sample_resume):
 def test_valid_rewrite_passes(ready):
     resume, job = ready
     rewrite = make_rewrite(RewrittenBullet(
-        source_bullet_ids=["exp0-b0"], new_text="x", targets=["must0"]))
+        source_bullet_ids=["exp0-b0"], new_text="x", targets=["must_hard0"]))
     assert check_rewrite(rewrite, resume, job) == []
 
 
@@ -50,9 +50,9 @@ def test_check_rewrite_catches_fake_source(ready):
 def test_check_rewrite_catches_fake_target(ready):
     resume, job = ready
     rewrite = make_rewrite(RewrittenBullet(
-        source_bullet_ids=["exp0-b0"], new_text="x", targets=["must9"]))
+        source_bullet_ids=["exp0-b0"], new_text="x", targets=["must_hard9"]))
     problems = check_rewrite(rewrite, resume, job)
-    assert any("must9" in p for p in problems)
+    assert any("must_hard9" in p for p in problems)
 
 
 def test_check_rewrite_catches_duplicate_rewrite_ids(ready):

@@ -2,7 +2,7 @@ from .resume import (
     Resume, BulletPoint, ContactInfo, Summary,
     EducationEntry, ExperienceEntry, ProjectEntry,
 )
-from .job_posting import JobPosting
+from .job_posting import JobPosting, SkillBulletPoint
 from .gap_report import GapReport, CompareBulletPoint
 from .rewrite_result import RewriteResult, RewrittenBullet
 from .critique_report import CritiqueReport, CritiqueIssue
@@ -10,7 +10,7 @@ from .critique_report import CritiqueReport, CritiqueIssue
 __all__ = [
     "Resume", "BulletPoint", "ContactInfo", "Summary",
     "EducationEntry", "ExperienceEntry", "ProjectEntry",
-    "JobPosting",
+    "JobPosting", "SkillBulletPoint",
     "GapReport", "CompareBulletPoint",
     "RewriteResult", "RewrittenBullet",
     "CritiqueReport", "CritiqueIssue",
