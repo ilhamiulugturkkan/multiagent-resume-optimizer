@@ -4,7 +4,15 @@ from types import SimpleNamespace
 
 import pytest
 
-from backend.agents.job_analyst import JOB_ANALYST_SYSTEM, extract_job_posting
+from backend.agents.job_analyst import (
+    JOB_ANALYST_SYSTEM,
+    MAX_CHARS,
+    MAX_WORDS,
+    MIN_WORDS,
+    JobPostingInputError,
+    extract_job_posting,
+    validate_job_description,
+)
 from backend.llm import client as client_module
 from backend.llm.client import BudgetExceeded, FakeLLMClient, LLMClient
 from backend.schemas import JobPosting, SkillBulletPoint
@@ -97,11 +105,53 @@ def test_model_supplied_ids_are_overwritten():
     assert job.nice_to_have_skills[0].id == "nice0"
 
 
-def test_empty_posting_is_handled():
+def test_posting_with_no_requirements_is_handled():
     raw = JobPosting(title="T", company="C")
-    job = extract_job_posting("", FakeLLMClient({"job_analyst": raw}))
+    job = extract_job_posting(DESCRIPTION, FakeLLMClient({"job_analyst": raw}))
     assert job.must_have_skills == [] and job.nice_to_have_skills == []
     assert collect_requirement_ids(job) == set()
+
+
+# ---- input validation: rejected before any LLM call ----
+class NeverCalled:
+    def call(self, *a, **k):
+        raise AssertionError("the LLM was called for input that should be rejected")
+
+
+@pytest.mark.parametrize("text, message", [
+    ("", "empty"),
+    ("   \n\t  ", "empty"),
+    ("Software engineer wanted", "too short"),
+    ("word " * (MIN_WORDS - 1), "too short"),
+    ("word " * (MAX_WORDS + 1), "too long"),
+    ("x" * (MAX_CHARS + 1), "too long"),  # one giant "word"
+    (None, "must be text"),
+])
+def test_absurd_input_is_rejected_without_calling_the_llm(text, message):
+    with pytest.raises(JobPostingInputError, match=message):
+        extract_job_posting(text, NeverCalled())
+
+
+def test_input_error_is_a_value_error():
+    assert issubclass(JobPostingInputError, ValueError)
+
+
+def test_limits_are_inclusive():
+    assert validate_job_description("word " * MIN_WORDS)
+    assert validate_job_description("word " * MAX_WORDS)
+
+
+def test_text_sent_to_the_llm_is_stripped():
+    llm = RecordingLLM(_raw_job())
+    extract_job_posting(f"\n\n  {DESCRIPTION}  \n", llm)
+    (args, _), = llm.requests
+    assert args[2] == DESCRIPTION
+
+
+def test_limits_fit_real_postings():
+    # Postings in data/job_descriptions run 201 to about 1,150 words, and real ones
+    # often add long policy and benefits text; the limits must leave room for that.
+    assert MIN_WORDS <= 20 and MAX_WORDS >= 5000 and MAX_CHARS >= 40_000
 
 
 def test_optional_fields_pass_through_unchanged():
