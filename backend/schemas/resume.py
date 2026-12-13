@@ -16,6 +16,7 @@ class Summary(BaseModel):
     text: str
 
 class EducationEntry(BaseModel):
+    id: str = ""  # entry id (edu0, exp0, proj0), cited for degrees, titles, and dates
     institution: str
     degree: str
     field_of_study: str | None = None
@@ -25,6 +26,7 @@ class EducationEntry(BaseModel):
     bullet_points: list[BulletPoint] = [] # course work etc.
 
 class ExperienceEntry(BaseModel):
+    id: str = ""
     company: str
     title: str
     start_date: str | None = None  # Optional start date for ongoing experience
@@ -32,6 +34,7 @@ class ExperienceEntry(BaseModel):
     bullet_points: list[BulletPoint] = [] # Skills, tech used etc.
 
 class ProjectEntry(BaseModel):
+    id: str = ""
     name: str
     description: str = ""
     bullet_points: list[BulletPoint] = [] # Skills, tech used etc.
