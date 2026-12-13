@@ -33,7 +33,9 @@ class LLMClient:
             start = time.time()
             try:
                 reply = self._api.messages.parse(
-                    model=model, max_tokens=4096, system=system,
+                    # Thinking is on by default and its tokens count toward max_tokens;
+                    # 4096 truncated the JSON of longer resumes. A cap, not a charge.
+                    model=model, max_tokens=16000, system=system,
                     messages=[{"role": "user",
                                "content": f"<{input_kind}>\n{user_text}\n</{input_kind}>"}],
                     output_format=response_model,

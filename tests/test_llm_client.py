@@ -85,7 +85,7 @@ def test_request_fields(make_client):
     req = c._api.requests[0]
     assert req["system"] == "be brief"
     assert req["output_format"] is Answer
-    assert req["max_tokens"] == 4096
+    assert req["max_tokens"] == 16000
     assert req["messages"] == [{"role": "user", "content": "<input>\nhello\n</input>"}]
 
 
