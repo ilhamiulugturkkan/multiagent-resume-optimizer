@@ -3,6 +3,7 @@
 /data/pairs.json
 /data/private
 /data/job_descriptions
+/data/eval
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]
