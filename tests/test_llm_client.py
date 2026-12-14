@@ -262,3 +262,10 @@ def test_fake_unknown_agent_raises():
 def test_fake_accepts_the_real_signature_keywords():
     fake = FakeLLMClient({"x": Answer(value=1)})
     fake.call("x", "s", "t", Answer, tier="strong", input_kind="resume")
+
+
+def test_fake_returns_listed_responses_in_order():
+    fake = FakeLLMClient({"x": [Answer(value=1), Answer(value=2)]})
+    assert [fake.call("x", "s", "u", Answer).value for _ in range(2)] == [1, 2]
+    assert fake.calls == ["x", "x"]
+
