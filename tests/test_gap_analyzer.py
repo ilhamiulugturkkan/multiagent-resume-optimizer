@@ -262,3 +262,9 @@ def test_llm_errors_propagate(resume, job):
             raise BudgetExceeded("200000 tokens used this run")
     with pytest.raises(BudgetExceeded):
         analyze_gaps(resume, job, Failing(), today=TODAY)
+
+
+def test_schema_requires_evidence():
+    # A default would make evidence optional for the model, which then omits it.
+    assert set(RequirementVerdict.model_json_schema()["required"]) == {
+        "requirement_id", "evidence", "status"}
