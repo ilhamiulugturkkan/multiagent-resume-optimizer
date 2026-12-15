@@ -32,7 +32,7 @@ def check_rewrite(result: RewriteResult, resume: Resume, job: JobPosting) -> lis
         problems.append("no source bullets in resume")
     valid_targets = collect_requirement_ids(job) # all the bullets from the job posting
 
-    for rb in result.rewritten_bullets:
+    for rb in result.all_rewrites():
         bad_src = set(rb.source_bullet_ids) - valid_sources
         if bad_src:
             problems.append(f"{rb.id}: unknown source ids {sorted(bad_src)}")
@@ -40,7 +40,7 @@ def check_rewrite(result: RewriteResult, resume: Resume, job: JobPosting) -> lis
         if bad_tgt:
             problems.append(f"{rb.id}: unknown target ids {sorted(bad_tgt)}")
 
-    ids = [rb.id for rb in result.rewritten_bullets]
+    ids = [rb.id for rb in result.all_rewrites()]
     if len(ids) != len(set(ids)):
         problems.append("duplicate rewrite ids")
     return problems

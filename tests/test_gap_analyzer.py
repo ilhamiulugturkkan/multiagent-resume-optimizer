@@ -168,8 +168,8 @@ def test_must_haves_weigh_more_than_nice_to_haves():
     job = _job(must=["hard"], nice=["hard"])
     only_must = [v("must_hard0", "matched", "x"), v("nice0", "missing")]
     only_nice = [v("must_hard0", "missing"), v("nice0", "matched", "x")]
-    assert compute_match_score(only_must, job) == 80
-    assert compute_match_score(only_nice, job) == 20
+    assert compute_match_score(only_must, job) == 67  # weight 2 of 3
+    assert compute_match_score(only_nice, job) == 33
 
 
 def test_only_nice_to_haves_scores_on_them_alone():
@@ -268,3 +268,12 @@ def test_schema_requires_evidence():
     # A default would make evidence optional for the model, which then omits it.
     assert set(RequirementVerdict.model_json_schema()["required"]) == {
         "requirement_id", "evidence", "status"}
+
+
+def test_few_must_haves_do_not_dominate():
+    # 2 hard must-haves and 5 nice-to-haves, like p16: one must-have flip costs 11, not 20
+    job = _job(must=["hard", "hard"], nice=["hard"] * 5)
+    base = [v(r.id, "matched", "x") for r in job.must_have_skills + job.nice_to_have_skills]
+    flipped = [v("must_hard0", "weak", "x")] + base[1:]
+    assert compute_match_score(base, job) - compute_match_score(flipped, job) == 11
+
