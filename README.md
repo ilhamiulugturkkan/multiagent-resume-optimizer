@@ -57,7 +57,7 @@ tests/            pytest suite
 ## Run it locally
 
 ```bash
-git clone https://github.com/<your-username>/multiagent-resume-optimizer.git
+git clone https://github.com/ilhamiulugturkkan/multiagent-resume-optimizer.git
 cd multiagent-resume-optimizer
 
 python -m venv .venv
