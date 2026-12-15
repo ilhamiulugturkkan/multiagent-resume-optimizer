@@ -69,7 +69,7 @@ def _dates(start: str | None, end: str | None) -> str:
     return f" ({span})" if span else ""
 
 
-def _bullets(bullets: list[BulletPoint], indent: str = "  ") -> list[str]:
+def _bullets(bullets: list[BulletPoint], indent: str = "  ") -> list[str]: # render bullets as structured as possible.
     return [f"{indent}[{b.id}] {b.text}" for b in bullets]
 
 
