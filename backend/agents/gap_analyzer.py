@@ -10,7 +10,7 @@ from backend.schemas.assign_ids import collect_requirement_ids
 from backend.schemas.gap_report import (
     CompareBulletPoint, GapAnalysis, GapReport, RequirementVerdict,
 )
-from backend.schemas.job_posting import JobPosting, SkillBulletPoint
+from backend.schemas.job_posting import JobPosting
 from backend.schemas.resume import BulletPoint, Resume
 from backend.schemas.validate import (
     check_gap_analysis, check_resume_unique_ids, unjudged_requirement_ids,
@@ -18,7 +18,7 @@ from backend.schemas.validate import (
 
 MAX_EVIDENCE = 3   # items kept per requirement
 WEAK_CREDIT = 0.5  # a weak match score contribution
-MUST_SHARE = 0.8   # share of the score from must-haves when the posting has nice-to-haves if no nice-to-have it's 1.0
+MUST_WEIGHT = 2.0  # a hard must-have counts twice a hard nice-to-have in one pool
 
 
 class GapAnalysisError(ValueError):
@@ -126,25 +126,18 @@ def render_input(resume: Resume, job: JobPosting, today: date) -> str:
 def compute_match_score(verdicts: list[RequirementVerdict], job: JobPosting) -> int:
     """0 to 100 from hard requirements only; soft ones are feedback, not score.
 
-    matched counts 1, weak WEAK_CREDIT, missing 0. With both must-haves and
-    nice-to-haves, must-haves make up MUST_SHARE of the score. A posting with no hard
-    requirements scores 0.
+    matched counts 1, weak WEAK_CREDIT, missing 0. All hard requirements share one
+    weighted pool (must-haves MUST_WEIGHT, nice-to-haves 1), so a posting with few
+    must-haves doesn't let one verdict swing the score. No hard requirements scores 0.
     """
     credit = {"matched": 1.0, "weak": WEAK_CREDIT, "missing": 0.0}
     status = {v.requirement_id: v.status for v in verdicts}
-
-    def ratio(reqs: list[SkillBulletPoint]) -> float:
-        return sum(credit[status[r.id]] for r in reqs) / len(reqs)
-
-    must = [r for r in job.must_have_skills if r.kind == "hard"]
-    nice = [r for r in job.nice_to_have_skills if r.kind == "hard"]
-    if must and nice:
-        score = MUST_SHARE * ratio(must) + (1 - MUST_SHARE) * ratio(nice)
-    elif must or nice:
-        score = ratio(must or nice)
-    else:
+    weighted = [(MUST_WEIGHT, r) for r in job.must_have_skills if r.kind == "hard"]
+    weighted += [(1.0, r) for r in job.nice_to_have_skills if r.kind == "hard"]
+    if not weighted:
         return 0
-    return round(100 * score)
+    total = sum(w for w, _ in weighted)
+    return round(100 * sum(w * credit[status[r.id]] for w, r in weighted) / total)
 
 
 def build_gap_report(verdicts: list[RequirementVerdict], job: JobPosting) -> GapReport:

@@ -9,3 +9,10 @@ When to use agents: Agents can be used for open-ended problems where it’s diff
 ## Structured outputs and prompt design
 
 Written in https://ilhamiulugturkkan.com/blog/claude-structured-outputs
+
+## Rewriter Agent. Small, but an important point.
+
+A rewrite replaces its source bullets. If it merges bullets from two different jobs, the
+new bullet lands under one of them, and facts from the other job move with it. Every word
+comes from the resume, but the claim is false. So the rewriter only merges bullets from
+the same entry. The summary is the exception: it draws on bullets without replacing them.
