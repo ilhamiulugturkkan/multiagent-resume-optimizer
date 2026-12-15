@@ -8,6 +8,7 @@ def assign_resume_ids(resume: Resume) -> Resume:
 
     for field, prefix in [("experience", "exp"), ("education", "edu"), ("projects", "proj")]:
         for i, entry in enumerate(getattr(resume, field)):
+            entry.id = f"{prefix}{i}"
             for j, b in enumerate(entry.bullet_points):
                 b.id = f"{prefix}{i}-b{j}"
 
@@ -60,6 +61,18 @@ def collect_all_resume_ids_list(resume: Resume) -> list[str]:
                     resume.awards, resume.publications):
         ids.extend(b.id for b in section)
     return ids
+
+# Ids of experience, education, and project entries. The gap analyzer cites them for
+# titles, degrees, and dates; they are not bullets, so they are never rewrite sources.
+def collect_entry_ids_list(resume: Resume) -> list[str]:
+    return [entry.id for section in (resume.experience, resume.education, resume.projects)
+            for entry in section]
+
+
+# Everything the gap analyzer may cite as evidence: bullets and entries
+def collect_evidence_ids(resume: Resume) -> set[str]:
+    return collect_all_resume_ids(resume) | set(collect_entry_ids_list(resume))
+
 
 # Return all ids from the job posting
 def collect_requirement_ids(job: JobPosting) -> set[str]:

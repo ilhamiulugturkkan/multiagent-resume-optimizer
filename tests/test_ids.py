@@ -2,7 +2,7 @@ from backend.schemas import RewriteResult, RewrittenBullet
 from backend.schemas.assign_ids import (
     assign_resume_ids, assign_job_ids, assign_rewrite_ids,
     collect_all_resume_ids, collect_all_resume_ids_list,
-    collect_requirement_ids,
+    collect_requirement_ids, collect_entry_ids_list, collect_evidence_ids,
 )
 
 
@@ -60,3 +60,16 @@ def test_rewrite_ids():
     ])
     assign_rewrite_ids(result)
     assert [rb.id for rb in result.rewritten_bullets] == ["rw0", "rw1"]
+
+
+def test_entry_ids(sample_resume):
+    r = assign_resume_ids(sample_resume)
+    assert [e.id for e in r.experience] == ["exp0", "exp1"]
+    assert r.education[0].id == "edu0" and r.projects[0].id == "proj0"
+    assert collect_entry_ids_list(r) == ["exp0", "exp1", "edu0", "proj0"]
+
+
+def test_entry_ids_are_evidence_but_not_rewrite_sources(sample_resume):
+    r = assign_resume_ids(sample_resume)
+    assert "exp0" in collect_evidence_ids(r) and "exp0-b0" in collect_evidence_ids(r)
+    assert "exp0" not in collect_all_resume_ids(r)

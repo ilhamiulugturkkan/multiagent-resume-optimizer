@@ -44,7 +44,7 @@ def test_gap_report_with_items():
     g = GapReport(
         match_score=70,
         matched_bullet_points=[CompareBulletPoint(
-            candidate_bullet_point_id="exp0-b0",
+            source_id="exp0-b0",
             requirement_id="must0",
             evidence="Uses the same tool.",
         )],

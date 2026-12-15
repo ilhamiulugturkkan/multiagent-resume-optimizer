@@ -62,12 +62,16 @@ class LLMClient:
         }))
 
 class FakeLLMClient:
-    """Same call signature, no network. Tests give it canned objects per agent."""
-    def __init__(self, responses: dict[str, BaseModel]):
+    """Same call signature, no network. Tests give it canned objects per agent: one
+    object, returned on every call, or a list, returned one per call in order."""
+    def __init__(self, responses: dict[str, BaseModel | list[BaseModel]]):
         self.responses = responses
         self.calls: list[str] = []
 
     def call(self, agent_name, system, user_text, response_model,
              tier="fast", input_kind="input"):
         self.calls.append(agent_name)
-        return self.responses[agent_name].model_copy(deep=True) 
+        response = self.responses[agent_name]
+        if isinstance(response, list):
+            response = response.pop(0)
+        return response.model_copy(deep=True)
