@@ -11,8 +11,10 @@ class Evidence(BaseModel):
 
 class RequirementVerdict(BaseModel):
     requirement_id: str
-    # evidence comes before status so the model finds support before it decides
-    evidence: list[Evidence] = []
+    # evidence comes before status so the model finds support before it decides.
+    # No default: a default makes the field optional in the JSON schema, and the model
+    # then left it out of matched and weak verdicts (eval run 1).
+    evidence: list[Evidence]
     status: Literal["matched", "weak", "missing"]
 
 
