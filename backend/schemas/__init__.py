@@ -6,7 +6,9 @@ from .job_posting import JobPosting, SkillBulletPoint
 from .gap_report import (
     GapReport, CompareBulletPoint, GapAnalysis, RequirementVerdict, Evidence,
 )
-from .rewrite_result import RewriteResult, RewrittenBullet
+from .rewrite_result import (
+    DraftRewrite, PendingRewrite, RewriteDraft, RewriteResult, RewrittenBullet,
+)
 from .critique_report import CritiqueReport, CritiqueIssue
 
 __all__ = [
@@ -14,6 +16,6 @@ __all__ = [
     "EducationEntry", "ExperienceEntry", "ProjectEntry",
     "JobPosting", "SkillBulletPoint",
     "GapReport", "CompareBulletPoint", "GapAnalysis", "RequirementVerdict", "Evidence",
-    "RewriteResult", "RewrittenBullet",
+    "RewriteResult", "RewrittenBullet", "PendingRewrite", "RewriteDraft", "DraftRewrite",
     "CritiqueReport", "CritiqueIssue",
 ]

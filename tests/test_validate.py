@@ -137,3 +137,15 @@ def test_unjudged_requirements_in_posting_order(ready):
     analysis = GapAnalysis(verdicts=[verdict("must_hard1", "missing")])
     assert unjudged_requirement_ids(analysis, job) == ["must_hard0", "must_soft2", "nice0"]
 
+
+
+def test_check_rewrite_covers_pending_rewrites(ready):
+    from backend.schemas import PendingRewrite
+    resume, job = ready
+    rewrite = RewriteResult(
+        rewritten_bullets=[RewrittenBullet(source_bullet_ids=["exp0-b0"], new_text="a")],
+        needs_confirmation=[PendingRewrite(rewrite=RewrittenBullet(
+            source_bullet_ids=["exp9-b9"], new_text="b", targets=["must_hard9"]))])
+    assign_rewrite_ids(rewrite)
+    problems = check_rewrite(rewrite, resume, job)
+    assert any("exp9-b9" in p for p in problems) and any("must_hard9" in p for p in problems)

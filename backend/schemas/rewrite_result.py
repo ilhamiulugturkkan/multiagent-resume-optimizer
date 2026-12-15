@@ -1,10 +1,37 @@
 from pydantic import BaseModel, Field
 
+
+# LLM output. No defaults: the model omits optional fields.
+class DraftRewrite(BaseModel):
+    source_bullet_ids: list[str] = Field(min_length=1)
+    targets: list[str]
+    new_text: str
+
+
+class RewriteDraft(BaseModel):
+    rewrites: list[DraftRewrite]
+
+
+
+# Code builds these from the LLM output. The model never sees them.
+
 class RewrittenBullet(BaseModel):
     id: str = ""
     source_bullet_ids: list[str] = Field(min_length=1) # New text is based on these source bullet points
     new_text: str
     targets: list[str] = []  # To address target requirement
 
+
+# Adds terms or numbers not in its sources; applied only if the user confirms.
+class PendingRewrite(BaseModel):
+    rewrite: RewrittenBullet
+    new_terms: list[str] = []
+    new_numbers: list[str] = []
+
+
 class RewriteResult(BaseModel):
     rewritten_bullets: list[RewrittenBullet]
+    needs_confirmation: list[PendingRewrite] = []
+
+    def all_rewrites(self) -> list[RewrittenBullet]:
+        return self.rewritten_bullets + [p.rewrite for p in self.needs_confirmation]

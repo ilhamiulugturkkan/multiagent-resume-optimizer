@@ -87,3 +87,25 @@ def test_critique_invalid_issue_type():
     with pytest.raises(ValidationError):
         CritiqueIssue(type="spelling", rewrite_id="rw0",
                       reason="r", suggested_fix="f")
+
+def test_draft_rewrite_fields_are_all_required_for_the_model():
+    # A default would make a field optional in the JSON schema; the model then omits it.
+    from backend.schemas import DraftRewrite
+    assert set(DraftRewrite.model_json_schema()["required"]) == {
+        "source_bullet_ids", "targets", "new_text"}
+
+
+def test_draft_rewrite_requires_a_source():
+    from backend.schemas import DraftRewrite
+    with pytest.raises(ValidationError):
+        DraftRewrite(source_bullet_ids=[], targets=[], new_text="x")
+
+
+def test_rewrite_result_lists_accepted_then_pending():
+    from backend.schemas import PendingRewrite
+    a = RewrittenBullet(source_bullet_ids=["exp0-b0"], new_text="a")
+    b = RewrittenBullet(source_bullet_ids=["exp0-b1"], new_text="b")
+    result = RewriteResult(rewritten_bullets=[a], needs_confirmation=[
+        PendingRewrite(rewrite=b, new_terms=["Kubernetes"])])
+    assert result.all_rewrites() == [a, b]
+    assert RewriteResult(rewritten_bullets=[]).needs_confirmation == []

@@ -32,7 +32,7 @@ def assign_job_ids(job: JobPosting) -> JobPosting:
     return job
 
 def assign_rewrite_ids(result: RewriteResult) -> RewriteResult:
-    for i, rb in enumerate(result.rewritten_bullets):
+    for i, rb in enumerate(result.all_rewrites()):
         rb.id = f"rw{i}"
     return result
 

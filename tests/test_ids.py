@@ -73,3 +73,13 @@ def test_entry_ids_are_evidence_but_not_rewrite_sources(sample_resume):
     r = assign_resume_ids(sample_resume)
     assert "exp0" in collect_evidence_ids(r) and "exp0-b0" in collect_evidence_ids(r)
     assert "exp0" not in collect_all_resume_ids(r)
+
+
+def test_rewrite_ids_cover_pending_rewrites():
+    from backend.schemas import PendingRewrite
+    result = RewriteResult(
+        rewritten_bullets=[RewrittenBullet(source_bullet_ids=["exp0-b0"], new_text="a")],
+        needs_confirmation=[PendingRewrite(
+            rewrite=RewrittenBullet(source_bullet_ids=["exp0-b1"], new_text="b"))])
+    assign_rewrite_ids(result)
+    assert [rb.id for rb in result.all_rewrites()] == ["rw0", "rw1"]
