@@ -50,6 +50,8 @@ How to rewrite:
   already shows. Use the job's wording only where the bullet says the same thing.
 - Keep every fact exactly: the same tools, numbers, scope, and role. Do not add tools,
   metrics, team sizes, durations, or outcomes. Do not turn a fact into a bigger one.
+  Keep words that size a result ("significantly reducing costs") and details given in
+  parentheses.
 - A more direct verb for the same work is fine: "involved in designing" can be
   "designed", "experimented with" can be "experienced with". Never claim leadership the
   source does not state: "helped" is not "led".

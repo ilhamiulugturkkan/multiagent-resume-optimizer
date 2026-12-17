@@ -7,9 +7,10 @@ log = logging.getLogger("llm")
 MODELS = {
     "fast": os.getenv("MODEL_FAST", "claude-haiku-5-5"),
     "strong": os.getenv("MODEL_STRONG", "claude-sonnet-5-5"),
+    "judge": os.getenv("MODEL_JUDGE", "claude-opus-5-5"),  # evals only: a different model grades
 }
 # USD per million tokens (input, output)
-PRICES = {"fast": (0.1, 0.5), "strong": (2.0, 10.0)}
+PRICES = {"fast": (0.1, 0.5), "strong": (2.0, 10.0), "judge": (4.0, 20.0)}
 
 
 class BudgetExceeded(Exception):

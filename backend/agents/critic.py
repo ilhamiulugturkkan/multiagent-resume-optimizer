@@ -33,9 +33,10 @@ Issue types:
   source does not state ("helped" becomes "led").
 - dropped_fact: something the sources state is missing from the new text: a name, tool,
   number, result, or qualifier ("privacy-preserving"), details listed in parentheses,
-  or the candidate's part in the work ("created X" becomes "using X"). A summary may be
-  worded more tightly, but every claim in it must survive. Filler such as "passionate"
-  is not a fact.
+  or the candidate's part in the work ("created X" becomes "using X"). A word that sizes
+  a result is a fact too: "significantly reducing costs" cannot become "reducing costs".
+  A summary may be worded more tightly, but every claim in it must survive. Filler about
+  the candidate, such as "passionate", is not a fact.
 - keyword_stuffing: a target requirement's term is attached where the bullet's facts do
   not support it, such as keywords appended to the end.
 
@@ -130,7 +131,7 @@ def check_critique(critique: Critique, rewrites: list[RewrittenBullet],
 
 # ---- the agent ----
 def critique(rewrites: list[RewrittenBullet], resume: Resume, job: JobPosting,
-             llm: LLMClient | FakeLLMClient) -> CritiqueReport:
+             llm: LLMClient | FakeLLMClient, tier: str = "strong") -> CritiqueReport:
     """Review rewrites against their sources. One strong-model call, another if the reply
     has problems; rewrites still without a usable verdict count as unjudged (flagged)."""
     if not rewrites:
@@ -138,8 +139,8 @@ def critique(rewrites: list[RewrittenBullet], resume: Resume, job: JobPosting,
     text = render_critique_input(rewrites, resume, job)
     verdicts: dict[str, RewriteVerdict] = {}
     for _ in (1, 2):
-        reply = llm.call("critic", CRITIC_SYSTEM, text, Critique,
-                         tier="strong", input_kind="rewrites")
+        reply = llm.call("judge" if tier == "judge" else "critic", CRITIC_SYSTEM, text,
+                         Critique, tier=tier, input_kind="rewrites")
         good, problems = check_critique(reply, rewrites, resume)
         verdicts |= good
         if not problems:
