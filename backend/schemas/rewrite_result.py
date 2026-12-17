@@ -1,5 +1,7 @@
 from pydantic import BaseModel, Field
 
+from .critique_report import CritiqueIssue
+
 
 # LLM output. No defaults: the model omits optional fields.
 class DraftRewrite(BaseModel):
@@ -12,6 +14,16 @@ class RewriteDraft(BaseModel):
     rewrites: list[DraftRewrite]
 
 
+# Revise mode: only the text of a flagged rewrite can change; code keeps its id, sources and targets.
+class RevisedRewrite(BaseModel):
+    rewrite_id: str
+    new_text: str
+
+
+class RevisionDraft(BaseModel):
+    revisions: list[RevisedRewrite]
+
+
 
 # Code builds these from the LLM output. The model never sees them.
 
@@ -22,11 +34,13 @@ class RewrittenBullet(BaseModel):
     targets: list[str] = []  # To address target requirement
 
 
-# Adds terms or numbers not in its sources; applied only if the user confirms.
+# Applied only if the user confirms: it adds terms or numbers its sources lack, or the
+# critic still flagged it after the last pass.
 class PendingRewrite(BaseModel):
     rewrite: RewrittenBullet
     new_terms: list[str] = []
     new_numbers: list[str] = []
+    critic_issues: list[CritiqueIssue] = []
 
 
 class RewriteResult(BaseModel):
