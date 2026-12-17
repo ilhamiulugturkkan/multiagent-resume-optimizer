@@ -35,8 +35,9 @@ Issue types:
   number, result, or qualifier ("privacy-preserving"), details listed in parentheses,
   or the candidate's part in the work ("created X" becomes "using X"). A word that sizes
   a result is a fact too: "significantly reducing costs" cannot become "reducing costs".
-  A summary may be worded more tightly, but every claim in it must survive. Filler about
-  the candidate, such as "passionate", is not a fact.
+  A summary may be worded more tightly, but every claim of the old summary must survive.
+  The bullets a summary rewrite draws on stay in the resume, so leaving out their facts is
+  not dropping them. Filler about the candidate, such as "passionate", is not a fact.
 - keyword_stuffing: a target requirement's term is attached where the bullet's facts do
   not support it, such as keywords appended to the end.
 
@@ -51,6 +52,7 @@ Not issues:
   models means calling their APIs; Google OAuth means a server side; contributing to a
   project on GitHub means open source.
 - Facts from the entry line, such as the company or project name, even if repeated.
+- Joining two tasks from the sources in one sentence ("did X while starting Y").
 - Style: awkward, repetitive, or weak wording. Only the four types above are issues.
 
 For each issue:
