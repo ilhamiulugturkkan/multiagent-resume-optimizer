@@ -14,6 +14,16 @@ class RewriteDraft(BaseModel):
     rewrites: list[DraftRewrite]
 
 
+# Revise mode: only the text of a flagged rewrite can change; code keeps its id, sources and targets.
+class RevisedRewrite(BaseModel):
+    rewrite_id: str
+    new_text: str
+
+
+class RevisionDraft(BaseModel):
+    revisions: list[RevisedRewrite]
+
+
 
 # Code builds these from the LLM output. The model never sees them.
 

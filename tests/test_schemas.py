@@ -123,3 +123,8 @@ def test_rewrite_result_lists_accepted_then_pending():
         PendingRewrite(rewrite=b, new_terms=["Kubernetes"])])
     assert result.all_rewrites() == [a, b]
     assert RewriteResult(rewritten_bullets=[]).needs_confirmation == []
+
+
+def test_revised_rewrite_fields_are_all_required_for_the_model():
+    from backend.schemas import RevisedRewrite
+    assert set(RevisedRewrite.model_json_schema()["required"]) == {"rewrite_id", "new_text"}
