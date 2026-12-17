@@ -9,7 +9,7 @@ from .gap_report import (
 from .rewrite_result import (
     DraftRewrite, PendingRewrite, RewriteDraft, RewriteResult, RewrittenBullet,
 )
-from .critique_report import CritiqueReport, CritiqueIssue
+from .critique_report import Critique, CritiqueIssue, CritiqueReport, RewriteVerdict
 
 __all__ = [
     "Resume", "BulletPoint", "ContactInfo", "Summary",
@@ -17,5 +17,5 @@ __all__ = [
     "JobPosting", "SkillBulletPoint",
     "GapReport", "CompareBulletPoint", "GapAnalysis", "RequirementVerdict", "Evidence",
     "RewriteResult", "RewrittenBullet", "PendingRewrite", "RewriteDraft", "DraftRewrite",
-    "CritiqueReport", "CritiqueIssue",
+    "Critique", "CritiqueIssue", "CritiqueReport", "RewriteVerdict",
 ]

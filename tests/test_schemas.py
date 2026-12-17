@@ -69,24 +69,38 @@ def test_rewrite_missing_source_field():
         RewrittenBullet(new_text="x")
 
 
-# CritiqueReport
-def test_critique_valid():
-    c = CritiqueReport(verdict="revise", issues=[CritiqueIssue(
-        type="fabrication", rewrite_id="rw0",
-        reason="Adds a metric not in the source.", suggested_fix="Remove 40%.",
-    )])
-    assert c.issues[0].rewrite_id == "rw0"
+# Critique and CritiqueReport
+def _issue(type_="fabrication"):
+    return CritiqueIssue(words="by 40%", type=type_, suggested_fix="Remove 40%.")
 
 
-def test_critique_invalid_verdict():
-    with pytest.raises(ValidationError):
-        CritiqueReport(verdict="maybe")
+def test_critique_fields_are_all_required_for_the_model():
+    from backend.schemas import RewriteVerdict
+    assert set(RewriteVerdict.model_json_schema()["required"]) == {
+        "rewrite_id", "reason", "issues"}
+    assert set(CritiqueIssue.model_json_schema()["required"]) == {
+        "words", "type", "suggested_fix"}
 
 
 def test_critique_invalid_issue_type():
     with pytest.raises(ValidationError):
-        CritiqueIssue(type="spelling", rewrite_id="rw0",
-                      reason="r", suggested_fix="f")
+        _issue("clarity")
+
+
+def test_report_verdict_is_derived():
+    from backend.schemas import RewriteVerdict
+    assert CritiqueReport().verdict == "pass"
+    flagged = RewriteVerdict(rewrite_id="rw0", reason="r", issues=[_issue()])
+    assert CritiqueReport(flagged=[flagged]).verdict == "revise"
+    assert CritiqueReport(unjudged_ids=["rw1"]).verdict == "revise"
+
+
+def test_pending_rewrite_carries_critic_issues():
+    from backend.schemas import PendingRewrite
+    rb = RewrittenBullet(source_bullet_ids=["exp0-b0"], new_text="x")
+    assert PendingRewrite(rewrite=rb).critic_issues == []
+    p = PendingRewrite(rewrite=rb, critic_issues=[_issue("embellishment")])
+    assert p.critic_issues[0].type == "embellishment"
 
 def test_draft_rewrite_fields_are_all_required_for_the_model():
     # A default would make a field optional in the JSON schema; the model then omits it.
