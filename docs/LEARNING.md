@@ -58,3 +58,54 @@ What the critic writes, token by token:
 - Earlier verdicts are context for later ones. That helps consistency, but it can anchor:
   after two flags in a row, the model is primed to flag a third.
 - `"issues": []` is a decision too, made after the reason.
+
+## Why LangGraph instead of plain Python
+
+Short answer: the control flow itself is easy in plain Python: a few function calls and a
+`while` loop. The hard part is everything around it. A human has to confirm in the middle
+of a run. The run has to survive a crash and resume where it stopped. The UI needs to see
+each step live. A tool-using agent has to run in its own loop. LangGraph gives you those,
+and the agent logic stays plain Python inside the nodes.
+
+**1. Pause and resume. This is the main reason.**
+- Plain Python: a function can't pause for hours while a user reviews pending rewrites.
+  You would save the state yourself, end the request, and later rebuild it.
+- LangGraph: `interrupt()` saves the state and pauses. `Command(resume=answer)` continues
+  from the same spot. Needed for confirming pending rewrites, `ask_user`, and the advisor's
+  follow-up questions.
+
+**2. Durable state.**
+- Plain Python: a crash at the critic loses the earlier agents' results, and you pay for
+  them again. The `--from-cache` flag in the demo is a hand-made, partial checkpointer.
+- LangGraph: state is saved after every node, keyed by `thread_id`. You can resume, replay,
+  or inspect any step.
+
+**3. Agents that use tools.**
+- Plain Python: an advisor agent picks its own tools and decides when it's done. You would
+  write the loop, the tool dispatch and the message history, then make it pausable too.
+- LangGraph: a tool loop is a small graph (model → tools → model). It runs as a subgraph and
+  gets the same checkpoints and interrupts.
+
+**4. Seeing what's happening.**
+- Plain Python: custom logging for each agent.
+- LangGraph: the UI receives each node's output as it finishes, the diagram is generated
+  from the code, and tracing is built in.
+
+**What LangGraph does not do:** it doesn't make agents smarter or replace your logic.
+Prompts, Pydantic checks and verdict rules stay plain Python. LangGraph is the runtime
+around that code: what runs next, saving state, pausing, streaming.
+
+**When not to use it:** a fixed pipeline with no pauses, no persistence and a single request
+and response. There it adds a dependency and abstraction for nothing.
+
+| Need | Plain Python | LangGraph |
+|---|---|---|
+| Fixed chain of calls | Easy | Yes |
+| Bounded critic loop | Easy | Yes |
+| Pause for a human, resume later | Build it yourself | `interrupt()` |
+| Resume after a crash | Build it yourself | Checkpointer |
+| Agent with a tool loop | Doable, gets messy | Subgraph |
+| Live progress per step | Custom logging | Streaming |
+
+The confirmation step, the advisor agent and the interactive features all fall in the last
+four rows, so this project needs LangGraph.
