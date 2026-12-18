@@ -163,7 +163,7 @@ class ReviewOutcome:
     withdrawn: list[str] = field(default_factory=list)  # removed; their source bullets stay
 
 
-def _finish(result: RewriteResult, open_issues: dict[str, list[CritiqueIssue]],
+def finish_review(result: RewriteResult, open_issues: dict[str, list[CritiqueIssue]],
             unjudged: set[str]) -> RewriteResult:
     """Still flagged: to needs_confirmation with the critic's issues. Never judged: removed."""
     accepted, pending = [], []
@@ -210,5 +210,5 @@ def critique_and_revise(result: RewriteResult, resume: Resume, job: JobPosting,
         for i in withdrawn:
             open_issues.pop(i)
         to_review = [rb for rb in out.result.all_rewrites() if rb.id in revised | unjudged]
-    out.result = _finish(out.result, open_issues, unjudged)
+    out.result = finish_review(out.result, open_issues, unjudged)
     return out

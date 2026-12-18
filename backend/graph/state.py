@@ -1,6 +1,9 @@
-from typing import TypedDict
+import operator
+from typing import Annotated, TypedDict
 
-from backend.schemas import GapReport, JobPosting, Resume, RewriteResult
+from backend.schemas import (
+    CritiqueIssue, CritiqueReport, GapReport, JobPosting, Resume, RewriteResult,
+)
 
 
 class PipelineState(TypedDict, total=False):
@@ -11,5 +14,12 @@ class PipelineState(TypedDict, total=False):
     resume: Resume
     job: JobPosting
     gap: GapReport
-    rewrites: RewriteResult
+    rewrites: RewriteResult  # current version; the critic loop updates it
     dropped: list[str]  # rewriter drafts dropped by the text checks
+    # critic loop
+    passes: int  # critic calls so far
+    to_review: list[str]  # rewrite ids for the next critic pass; unset = all
+    open_issues: dict[str, list[CritiqueIssue]]  # rewrite id -> issues still open
+    unjudged: list[str]  # ids the last pass gave no usable verdict
+    reports: Annotated[list[CritiqueReport], operator.add]  # one per pass, appended
+    withdrawn: Annotated[list[str], operator.add]  # rewrites the reviser gave up on
