@@ -1,5 +1,7 @@
 from dataclasses import dataclass
 
+from langgraph.checkpoint.base import BaseCheckpointSaver
+from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
 
@@ -10,6 +12,16 @@ from backend.agents.resume_parser import parse_resume
 from backend.agents.rewriter import apply_revisions, revise_rewrites, rewrite_resume
 from backend.graph.state import PipelineState
 from backend.llm.client import FakeLLMClient, LLMClient
+from backend.schemas import (
+    CritiqueIssue, CritiqueReport, GapReport, JobPosting, Resume, RewriteResult,
+)
+
+# Types a checkpoint may rebuild when loaded; any other type is refused.
+STATE_TYPES = [Resume, JobPosting, GapReport, RewriteResult, CritiqueReport, CritiqueIssue]
+
+
+def checkpoint_serde() -> JsonPlusSerializer:
+    return JsonPlusSerializer(allowed_msgpack_modules=STATE_TYPES)
 
 
 @dataclass
@@ -73,7 +85,8 @@ def finalize_node(state: PipelineState):
                                       set(state["unjudged"]))}
 
 
-def build_graph():
+def build_graph(checkpointer: BaseCheckpointSaver | None = None):
+    """With a checkpointer, state is saved after every superstep; runs need a thread_id."""
     g = StateGraph(PipelineState, context_schema=PipelineContext)
     g.add_node("parser", parser_node)
     g.add_node("job_analyst", job_analyst_node)
@@ -91,4 +104,4 @@ def build_graph():
     g.add_conditional_edges("critic", route_after_critic, ["revise", "finalize"])
     g.add_edge("revise", "critic")  # the loop
     g.add_edge("finalize", END)
-    return g.compile()
+    return g.compile(checkpointer=checkpointer)
