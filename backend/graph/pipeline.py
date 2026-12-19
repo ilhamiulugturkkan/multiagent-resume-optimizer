@@ -11,16 +11,19 @@ from backend.agents.gap_analyzer import analyze_gaps
 from backend.agents.job_analyst import extract_job_posting
 from backend.agents.resume_parser import parse_resume
 from backend.agents.rewriter import (
-    _bullet_texts, apply_revisions, revise_rewrites, rewrite_resume,
+    _bullet_texts, apply_revisions, apply_rewrites, revise_rewrites, rewrite_resume,
 )
+from backend.assembly.reorder import reorder, section_order
 from backend.graph.state import PipelineState
 from backend.llm.client import FakeLLMClient, LLMClient
 from backend.schemas import (
-    CritiqueIssue, CritiqueReport, GapReport, JobPosting, PendingRewrite, Resume, RewriteResult,
+    AssembledResume, CritiqueIssue, CritiqueReport, GapReport, JobPosting, PendingRewrite, Resume,
+    RewriteResult,
 )
 
 # Types a checkpoint may rebuild when loaded; any other type is refused.
-STATE_TYPES = [Resume, JobPosting, GapReport, RewriteResult, CritiqueReport, CritiqueIssue]
+STATE_TYPES = [Resume, JobPosting, GapReport, RewriteResult, CritiqueReport, CritiqueIssue,
+               AssembledResume]
 
 
 def checkpoint_serde() -> JsonPlusSerializer:
@@ -117,6 +120,15 @@ def confirm_node(state: PipelineState):
             "decisions": decisions}
 
 
+# ---- final assembly ----
+
+def assemble_node(state: PipelineState):
+    """The final resume: confirmed rewrites applied, reordered for the job, sections ordered."""
+    final = state["rewrites"].rewritten_bullets  # after confirm: accepted + approved
+    resume = reorder(apply_rewrites(state["resume"], final), state["job"], state["gap"], final)
+    return {"assembled": AssembledResume(resume=resume, sections=section_order(resume))}
+
+
 def build_review_graph():
     """The critic loop as its own graph: a node in the pipeline, and runnable alone (evals)."""
     g = StateGraph(PipelineState, context_schema=PipelineContext)
@@ -140,6 +152,7 @@ def build_graph(checkpointer: BaseCheckpointSaver | None = None):
     g.add_node("rewriter", rewriter_node)
     g.add_node("review", build_review_graph())  # a subgraph is added like any node
     g.add_node("confirm", confirm_node)
+    g.add_node("assemble", assemble_node)
 
     g.add_edge(START, "parser")  # two edges from START: both run in parallel
     g.add_edge(START, "job_analyst")
@@ -147,5 +160,6 @@ def build_graph(checkpointer: BaseCheckpointSaver | None = None):
     g.add_edge("gap_analyzer", "rewriter")
     g.add_edge("rewriter", "review")
     g.add_edge("review", "confirm")
-    g.add_edge("confirm", END)
+    g.add_edge("confirm", "assemble")
+    g.add_edge("assemble", END)
     return g.compile(checkpointer=checkpointer)

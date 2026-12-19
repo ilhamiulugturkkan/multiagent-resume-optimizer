@@ -20,6 +20,7 @@ def test_demo_streams_the_graph_asks_once_and_renders(sample_resume, sample_job,
     assert [i["rewrite_id"] for i in asked[0]["pending"]] == ["rw0"] and len(asked) == 1
     printed = capsys.readouterr().out
     assert "critic gave: pass 3: 1 flagged" in printed and "confirm gave: approved ['rw0']" in printed
+    assert "assemble gave: final resume reordered" in printed
     assert [s["node"] for s in data["loop"]] == ["critic", "revise"] * 2 + ["critic"]
     assert data["decisions"] == {"rw0": True}
     assert data["final"]["rewritten_bullets"][0]["new_text"] == "Wrote SQL reports for the team"

@@ -66,6 +66,9 @@ def summary(node: str, u: dict) -> str:
         d = u.get("decisions", {})
         return (f"approved {[i for i, y in d.items() if y] or 'none'}, "
                 f"rejected {[i for i, y in d.items() if not y] or 'none'}") if d else "nothing to confirm"
+    if node == "assemble":
+        order = [s for s in u["assembled"].sections if s in ("education", "experience")]
+        return f"final resume reordered; {order[0]} before {order[1]}"
     return ""
 
 

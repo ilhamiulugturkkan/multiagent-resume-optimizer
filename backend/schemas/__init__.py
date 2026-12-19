@@ -11,6 +11,7 @@ from .rewrite_result import (
     RewriteResult, RewrittenBullet,
 )
 from .critique_report import Critique, CritiqueIssue, CritiqueReport, RewriteVerdict
+from .assembled_resume import AssembledResume
 
 __all__ = [
     "Resume", "BulletPoint", "ContactInfo", "Summary",
@@ -20,4 +21,5 @@ __all__ = [
     "RewriteResult", "RewrittenBullet", "PendingRewrite", "RewriteDraft", "DraftRewrite",
     "RevisedRewrite", "RevisionDraft",
     "Critique", "CritiqueIssue", "CritiqueReport", "RewriteVerdict",
+    "AssembledResume",
 ]

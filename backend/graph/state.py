@@ -2,7 +2,7 @@ import operator
 from typing import Annotated, TypedDict
 
 from backend.schemas import (
-    CritiqueIssue, CritiqueReport, GapReport, JobPosting, Resume, RewriteResult,
+    AssembledResume, CritiqueIssue, CritiqueReport, GapReport, JobPosting, Resume, RewriteResult,
 )
 
 
@@ -25,3 +25,5 @@ class PipelineState(TypedDict, total=False):
     withdrawn: Annotated[list[str], operator.add]  # rewrites the reviser gave up on
     # confirmation
     decisions: dict[str, bool]  # pending rewrite id -> approved by the user
+    # final assembly
+    assembled: AssembledResume  # final rewrites applied, reordered, with section order
