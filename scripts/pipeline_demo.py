@@ -98,10 +98,14 @@ def run(resume_pdf: Path, job_txt: Path, llm: LLMClient, ask=ask_in_terminal) ->
     inp = {"resume_source": str(resume_pdf), "job_description": job_txt.read_text()}
     while inp is not None:  # once, or twice if the run pauses for confirmation
         question = None
-        for chunk in graph.stream(inp, config, context=ctx, stream_mode="updates"):
+        # subgraphs=True also streams the nodes inside the review subgraph
+        for _, chunk in graph.stream(inp, config, context=ctx, stream_mode="updates",
+                                     subgraphs=True):
             for node, update in chunk.items():
                 if node == "__interrupt__":
                     question = update[0].value
+                    continue
+                if node == "review":  # the subgraph's combined output; its nodes came already
                     continue
                 updates.append((node, update or {}))
                 print(f"{node} gave: {summary(node, update or {})}", flush=True)

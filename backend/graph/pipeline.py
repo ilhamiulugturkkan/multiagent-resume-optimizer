@@ -53,7 +53,7 @@ def rewriter_node(state: PipelineState, runtime: Runtime[PipelineContext]):
     return {"rewrites": rewrites, "dropped": dropped}
 
 
-# ---- critic loop: critic -> (revise -> critic)* -> finalize ----
+# ---- critic loop (review subgraph): critic -> (revise -> critic)* -> finalize ----
 
 def critic_node(state: PipelineState, runtime: Runtime[PipelineContext]):
     ids = state.get("to_review")
@@ -117,6 +117,19 @@ def confirm_node(state: PipelineState):
             "decisions": decisions}
 
 
+def build_review_graph():
+    """The critic loop as its own graph: a node in the pipeline, and runnable alone (evals)."""
+    g = StateGraph(PipelineState, context_schema=PipelineContext)
+    g.add_node("critic", critic_node)
+    g.add_node("revise", revise_node)
+    g.add_node("finalize", finalize_node)
+    g.add_edge(START, "critic")
+    g.add_conditional_edges("critic", route_after_critic, ["revise", "finalize"])
+    g.add_edge("revise", "critic")  # the loop
+    g.add_edge("finalize", END)
+    return g.compile()
+
+
 def build_graph(checkpointer: BaseCheckpointSaver | None = None):
     """With a checkpointer, state is saved after every superstep; runs need a thread_id.
     A run with pending rewrites pauses at confirm, so it needs one too."""
@@ -125,18 +138,14 @@ def build_graph(checkpointer: BaseCheckpointSaver | None = None):
     g.add_node("job_analyst", job_analyst_node)
     g.add_node("gap_analyzer", gap_analyzer_node)
     g.add_node("rewriter", rewriter_node)
-    g.add_node("critic", critic_node)
-    g.add_node("revise", revise_node)
-    g.add_node("finalize", finalize_node)
+    g.add_node("review", build_review_graph())  # a subgraph is added like any node
     g.add_node("confirm", confirm_node)
 
     g.add_edge(START, "parser")  # two edges from START: both run in parallel
     g.add_edge(START, "job_analyst")
     g.add_edge(["parser", "job_analyst"], "gap_analyzer")  # waits for both
     g.add_edge("gap_analyzer", "rewriter")
-    g.add_edge("rewriter", "critic")
-    g.add_conditional_edges("critic", route_after_critic, ["revise", "finalize"])
-    g.add_edge("revise", "critic")  # the loop
-    g.add_edge("finalize", "confirm")
+    g.add_edge("rewriter", "review")
+    g.add_edge("review", "confirm")
     g.add_edge("confirm", END)
     return g.compile(checkpointer=checkpointer)

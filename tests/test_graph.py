@@ -136,7 +136,7 @@ def test_resume_after_crash_skips_finished_nodes(sample_resume, sample_job):
 
     with pytest.raises(RuntimeError):
         graph.invoke(inputs(), config, context=ctx)
-    assert graph.get_state(config).next == ("critic",)  # where it stopped
+    assert graph.get_state(config).next == ("review",)  # stopped inside the review subgraph
 
     state = graph.invoke(None, config, context=ctx)  # None: no new input, continue
     assert llm.calls[2:] == [*UPSTREAM, "critic (crashed)", "critic"]  # nothing upstream re-ran
@@ -151,7 +151,7 @@ def test_state_history_has_one_checkpoint_per_superstep(sample_resume, sample_jo
 
     nexts = [tuple(sorted(snap.next)) for snap in graph.get_state_history(config)][::-1]
     assert nexts == [("__start__",), ("job_analyst", "parser"), ("gap_analyzer",),
-                     ("rewriter",), ("critic",), ("finalize",), ("confirm",), ()]
+                     ("rewriter",), ("review",), ("confirm",), ()]  # the subgraph is one step
 
 
 def test_threads_are_separate_runs(sample_resume, sample_job):

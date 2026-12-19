@@ -109,3 +109,65 @@ and response. There it adds a dependency and abstraction for nothing.
 
 The confirmation step, the advisor agent and the interactive features all fall in the last
 four rows, so this project needs LangGraph.
+
+## LangGraph, learned while building the pipeline
+
+The graph in `backend/graph/pipeline.py`:
+
+```
+START ─┬─► parser ──────┐
+       └─► job_analyst ─┴─► gap_analyzer ─► rewriter ─► review ─► confirm ─► END
+                                                          │          ⏸ interrupt
+                                       critic ⇄ revise ─► finalize   (subgraph)
+```
+
+### State and reducers
+State is one dict shared by all nodes. A node returns only the keys it changed; LangGraph
+merges them in. A key's reducer decides how a new write combines with the old value.
+
+| A key is written... | Reducer | Example |
+|---|---|---|
+| Once per run | None (overwrite) | `resume`, `gap` |
+| Many times, only the latest matters | None | `passes`, `rewrites` |
+| Many times, every value matters | Append (`Annotated[list, operator.add]`) | `reports`, `withdrawn` |
+| By parallel nodes in the same step | Required, or `InvalidUpdateError` | |
+
+With an append reducer the node returns a list: `{"reports": [report]}`, since the reducer
+computes `old + new`.
+
+### Nodes, context, edges
+- A node is a thin wrapper: read state, call an agent, return its key. Agents don't know a graph exists.
+- State holds data; runtime context (`context=PipelineContext(llm=...)`) holds tools like the LLM client. Context is never checkpointed.
+- The graph runs in supersteps. Two edges from START run in parallel; `add_edge(["a", "b"], "c")` waits for both.
+- A conditional edge calls a plain routing function that returns the next node's name. The critic loop is `revise → critic` plus a router that exits on pass or `MAX_PASSES`. `recursion_limit` (25) is the safety net.
+
+### Errors, retry, resume
+- A node's exception comes out of `invoke()` like any Python error. Catch it there.
+- Retry = run the node again now (`retry_policy` on the node). Only for transient errors.
+- Resume = continue a stopped run later from its last checkpoint: `invoke(None, config)`. Passing the inputs again starts the run over.
+
+### Checkpoints
+- `compile(checkpointer=...)` saves state after every superstep, under `config={"configurable": {"thread_id": ...}}`.
+- `get_state(config).next` shows where a run stopped; `get_state_history(config)` lists every snapshot.
+- Loading a checkpoint rebuilds objects from stored bytes, so only listed types may be rebuilt (`STATE_TYPES`, the serializer allowlist). A new type in state must be added there.
+- In production: a durable saver (Postgres/SQLite), the `thread_id` in your own table with the owner's `user_id`, and an ownership check on every request. LangGraph has no auth of its own.
+
+### interrupt
+`answer = interrupt(question)`: if the caller already answered, return the answer; otherwise throw.
+
+| Call | What happens |
+|---|---|
+| `invoke(inputs, config)` | The node runs up to `interrupt`, which throws. LangGraph saves a checkpoint and returns the question in `out["__interrupt__"]`. |
+| (any time later) | Nothing runs. The checkpoint waits under the `thread_id`. |
+| `invoke(Command(resume=answer), config)` | The node starts over from its first line; `interrupt` returns `answer`. |
+
+- Code before `interrupt` runs twice: keep it cheap and free of side effects.
+- Finish real work in an earlier node (`finalize`) so the saved state is correct during the pause. A node's writes enter the state only when it returns.
+- Answers are matched to `interrupt` calls by position, so call them in the same order every time.
+- Wrap the answer: `{"decisions": {...}}`. LangGraph reads an empty dict as a map of interrupt ids, and `resume=None` is not a resume.
+- Silence means no: only an explicit `True` applies a rewrite. Validate the answer in the API too.
+
+### Streaming and subgraphs
+- `stream(..., stream_mode="updates")` yields each node's return value as it finishes; the pause comes as an `__interrupt__` chunk.
+- A compiled graph can be a node in another graph: `add_node("review", build_review_graph())`. The loop's wiring lives in one place, and evals can run the review graph alone.
+- The parent sees a subgraph as one step (`next == ("review",)`). `stream(..., subgraphs=True)` also streams the nodes inside it.

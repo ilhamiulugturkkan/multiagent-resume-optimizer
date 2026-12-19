@@ -1,12 +1,11 @@
-"""Critic agent, and the review loop with the rewriter.
+"""Critic agent, and the helpers of its review loop with the rewriter.
 
 The model reviews each rewrite against its own sources and lists issues; code checks the
 reply and builds the CritiqueReport. A rewrite with any issue goes back for revision.
 """
 import re
-from dataclasses import dataclass, field
 
-from backend.agents.rewriter import _bullet_texts, apply_revisions, entry_lines, revise_rewrites
+from backend.agents.rewriter import _bullet_texts, entry_lines
 from backend.llm.client import FakeLLMClient, LLMClient
 from backend.schemas.critique_report import Critique, CritiqueIssue, CritiqueReport, RewriteVerdict
 from backend.schemas.job_posting import JobPosting
@@ -152,19 +151,12 @@ def critique(rewrites: list[RewrittenBullet], resume: Resume, job: JobPosting,
     return CritiqueReport(flagged=flagged, unjudged_ids=unjudged)
 
 
-# ---- the loop ----
+# ---- the loop (runs as the review subgraph in backend/graph/pipeline.py) ----
 MAX_PASSES = 3  # critic calls; the rewriter revises between them
 
 
-@dataclass
-class ReviewOutcome:
-    result: RewriteResult
-    reports: list[CritiqueReport] = field(default_factory=list)  # one per critic pass
-    withdrawn: list[str] = field(default_factory=list)  # removed; their source bullets stay
-
-
 def finish_review(result: RewriteResult, open_issues: dict[str, list[CritiqueIssue]],
-            unjudged: set[str]) -> RewriteResult:
+                  unjudged: set[str]) -> RewriteResult:
     """Still flagged: to needs_confirmation with the critic's issues. Never judged: removed."""
     accepted, pending = [], []
     for item in result.rewritten_bullets + result.needs_confirmation:
@@ -176,39 +168,3 @@ def finish_review(result: RewriteResult, open_issues: dict[str, list[CritiqueIss
             item = item.model_copy(update={"critic_issues": open_issues[rb.id]})
         (pending if isinstance(item, PendingRewrite) else accepted).append(item)
     return RewriteResult(rewritten_bullets=accepted, needs_confirmation=pending)
-
-
-def critique_and_revise(result: RewriteResult, resume: Resume, job: JobPosting,
-                        llm: LLMClient | FakeLLMClient,
-                        max_passes: int = MAX_PASSES) -> ReviewOutcome:
-    """Critic reviews, rewriter fixes what was flagged, critic reviews the fixes.
-
-    A rewrite that passes is never reviewed again. Each pass reviews only revised and
-    unjudged rewrites. After the last pass, flagged rewrites move to needs_confirmation
-    with their issues; rewrites the critic never judged, and those the rewriter gave up
-    on, are removed.
-    """
-    out = ReviewOutcome(result=result)
-    to_review = result.all_rewrites()
-    open_issues: dict[str, list[CritiqueIssue]] = {}
-    unjudged: set[str] = set()
-    for n in range(1, max_passes + 1):
-        report = critique(to_review, resume, job, llm)
-        out.reports.append(report)
-        for rb in to_review:
-            open_issues.pop(rb.id, None)
-        open_issues |= {v.rewrite_id: v.issues for v in report.flagged}
-        unjudged = set(report.unjudged_ids)
-        if (not open_issues and not unjudged) or n == max_passes:
-            break
-        current = {rb.id: rb for rb in out.result.all_rewrites()}
-        draft = revise_rewrites([(current[i], issues) for i, issues in open_issues.items()],
-                                resume, job, llm)
-        out.result, revised, withdrawn = apply_revisions(
-            out.result, draft, set(open_issues), resume, job)
-        out.withdrawn += sorted(withdrawn)
-        for i in withdrawn:
-            open_issues.pop(i)
-        to_review = [rb for rb in out.result.all_rewrites() if rb.id in revised | unjudged]
-    out.result = finish_review(out.result, open_issues, unjudged)
-    return out
