@@ -34,6 +34,7 @@ langgraph-checkpoint==4.3.2
 langgraph-prebuilt==1.1.2
 langgraph-sdk==0.4.14
 langsmith==0.14.17
+lxml==6.2.1
 matplotlib-inline==0.2.2
 networkx==3.6.1
 nodeenv==1.11.0
@@ -62,6 +63,7 @@ pymupdf-layout==2.2
 pymupdf4llm==2.2
 pytest==9.2.0
 python-discovery==1.6.7
+python-docx==1.2.0
 python-dotenv==1.2.4
 pyyaml==6.0.3
 requests==2.34.2

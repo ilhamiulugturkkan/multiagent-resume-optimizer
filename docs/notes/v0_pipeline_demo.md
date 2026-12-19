@@ -224,19 +224,15 @@ Verdicts that changed:
 | `must_soft14` | Cross-cultural teamwork | weak | missing |
 | `nice0` | E-commerce platform experience (Shopify APIs, Amazon Web Services, ERP/WMS integrations) | weak | missing |
 
+## Final resume
+
+The confirmed rewrites in place, reordered for the job: bullets and skills by the requirements they support, projects by the distinct requirements they cover, experience reverse-chronological. Education comes first: the degree is ongoing or recent. The demo also renders it as an ATS-safe DOCX, kept private.
+
 <details><summary>Final resume</summary>
 
 **Summary**
 
 - `summary` Machine Learning Engineer and Data Science M.S. candidate at the University of Maryland (graduating May 2027) with production experience building distributed data pipelines and backend systems in Python and TypeScript. I build LLM evaluation and monitoring tooling, train deep learning models in PyTorch (a GPT-style transformer and LSTM from scratch, CNN transfer learning), and have trained and served models on AWS SageMaker.
-
-**Experience**
-
-- `exp0` *Software Engineer, Node-101 (November 2025 – August 2026)*
-  - `exp0-b0` Built and owned the backend for the Blockchain Developer Report, using REST and GraphQL APIs to ingest metadata from 345M+ GitHub repositories and identify 1.03M+ blockchain repositories and 505K+ developers
-  - `exp0-b1` Delivered confidential, data-driven developer analyses to ecosystem partners, measuring event outcomes (e.g., hackathons) by tracking participants' post-event contribution behavior against a 505K+ developer dataset
-  - `exp0-b2` Architected the distributed backend for FigoProject, a zero-knowledge receipt settlement platform, designing the parallel execution model and BullMQ/Redis-backed queue infrastructure for long-running cryptographic workloads
-  - `exp0-b3` Designed and implemented PulsarLogin, a privacy-preserving authentication system combining Google OAuth and zero-knowledge proofs generated client-side via WASM
 
 **Education**
 
@@ -244,26 +240,34 @@ Verdicts that changed:
   - `edu0-b0` Relevant Coursework: Big Data Systems, Cloud Computing (AWS), Deep Learning, Machine Learning, Data Modeling, Algorithms, Statistics
 - `edu1` *Bachelor of Science in Computer Science, Bilkent University (June 2025), GPA 3.33*
 
+**Experience**
+
+- `exp0` *Software Engineer, Node-101 (November 2025 – August 2026)*
+  - `exp0-b2` Architected the distributed backend for FigoProject, a zero-knowledge receipt settlement platform, designing the parallel execution model and BullMQ/Redis-backed queue infrastructure for long-running cryptographic workloads
+  - `exp0-b0` Built and owned the backend for the Blockchain Developer Report, using REST and GraphQL APIs to ingest metadata from 345M+ GitHub repositories and identify 1.03M+ blockchain repositories and 505K+ developers
+  - `exp0-b1` Delivered confidential, data-driven developer analyses to ecosystem partners, measuring event outcomes (e.g., hackathons) by tracking participants' post-event contribution behavior against a 505K+ developer dataset
+  - `exp0-b3` Designed and implemented PulsarLogin, a privacy-preserving authentication system combining Google OAuth and zero-knowledge proofs generated client-side via WASM
+
 **Projects**
 
 - `proj0` *Model Performance Tracker*
-  - `proj0-b0` Built and deployed an LLM monitoring pipeline that runs 68 fixed probes (math, coding, instruction-following, structured output) against 5 Claude and GPT models twice a day, logging every call's raw response, tokens, cost and latency to SQLite; runs unattended on a cloud server via systemd timers, with backups and alerts
   - `proj0-b1` Set up GitHub Actions CI (lint, sandbox image build, probe validation) and wrote four automatic scorers, including one that runs model-written code against unit tests inside a locked-down Docker sandbox (no network, read-only filesystem, non-root user, CPU/memory/process limits), covered by 74 pytest tests
+  - `proj0-b0` Built and deployed an LLM monitoring pipeline that runs 68 fixed probes (math, coding, instruction-following, structured output) against 5 Claude and GPT models twice a day, logging every call's raw response, tokens, cost and latency to SQLite; runs unattended on a cloud server via systemd timers, with backups and alerts
   - `proj0-b2` In progress: statistical drift detectors with calibrated false-alarm rates, validated against model swaps I cause myself on self-hosted Gemma 4, and a PyTorch classifier that identifies which LLM wrote an output
-- `proj1` *Multi-Agent Resume Optimizer*
-  - `proj1-b0` Building a LangGraph workflow of parser, job-analyst, gap-analyzer, rewriter and critic agents over one shared state: parsing and job analysis run in parallel, and a bounded critic loop (max 3 passes) rejects any draft containing a fact not in the source resume
-  - `proj1-b1` Designing the evaluation first: keyword coverage, fabrication rate and LLM-judged quality (checked against hand labels) on a fixed set of resume/job pairs; agent outputs are schema-validated with Pydantic
 - `proj2` *Fraud Detection on AWS SageMaker*
   - `proj2-b0` Trained a LightGBM fraud classifier as an AWS SageMaker script-mode training job and served it from a serverless endpoint (81 ms median warm latency), reaching PR-AUC 0.878 vs. 0.307 for a logistic-regression baseline on a time-held-out test set of simulated transactions (~0.4% fraud)
   - `proj2-b1` Created least-privilege AWS IAM roles and policies for the training job and endpoint (S3 access scoped to single prefixes instead of managed full-access policies)
 - `proj3` *Deep Learning in PyTorch*
-  - `proj3-b0` Built a GPT-style decoder-only transformer from scratch (6 layers, 6 heads, 384-dim embeddings, 256-token context; causal multi-head self-attention, pre-norm residual blocks) and trained it as a character-level language model
   - `proj3-b1` Implemented RNN and LSTM cells from scratch and benchmarked them against nn.LSTM at matched hyperparameters; tracked gradient norms and applied clipping to study vanishing and exploding gradients, cutting per-epoch training cost ~64x with non-overlapping windows
+  - `proj3-b0` Built a GPT-style decoder-only transformer from scratch (6 layers, 6 heads, 384-dim embeddings, 256-token context; causal multi-head self-attention, pre-norm residual blocks) and trained it as a character-level language model
   - `proj3-b2` Fine-tuned an ImageNet-pretrained ResNet-50 with discriminative learning rates: ~97% validation accuracy on CIFAR-10 (vs. ~80% with a frozen backbone) and 91.4% test accuracy on a 25-class dog-breed dataset, with confusion-matrix error analysis
   - `proj3-b3` Wrote a YAML-config training harness: mixed precision, gradient accumulation, warmup with cosine decay, checkpoint/resume, W&B
+- `proj1` *Multi-Agent Resume Optimizer*
+  - `proj1-b0` Building a LangGraph workflow of parser, job-analyst, gap-analyzer, rewriter and critic agents over one shared state: parsing and job analysis run in parallel, and a bounded critic loop (max 3 passes) rejects any draft containing a fact not in the source resume
+  - `proj1-b1` Designing the evaluation first: keyword coverage, fabrication rate and LLM-judged quality (checked against hand labels) on a fixed set of resume/job pairs; agent outputs are schema-validated with Pydantic
 
 **Skills**
 
-`skill0` PyTorch · `skill1` scikit-learn · `skill2` LightGBM · `skill3` LangGraph · `skill4` LangChain · `skill5` Claude and OpenAI APIs · `skill6` W&B · `skill7` Pandas · `skill8` NumPy · `skill9` Python · `skill10` TypeScript · `skill11` SQL · `skill12` R · `skill13` AWS (SageMaker, S3, IAM) · `skill14` Docker · `skill15` GitHub Actions · `skill16` PostgreSQL · `skill17` MongoDB · `skill18` Redis · `skill19` BullMQ · `skill20` Node.js · `skill21` REST & GraphQL APIs · `skill22` Git
+`skill21` REST & GraphQL APIs · `skill9` Python · `skill16` PostgreSQL · `skill0` PyTorch · `skill1` scikit-learn · `skill2` LightGBM · `skill3` LangGraph · `skill4` LangChain · `skill5` Claude and OpenAI APIs · `skill6` W&B · `skill7` Pandas · `skill8` NumPy · `skill10` TypeScript · `skill11` SQL · `skill12` R · `skill13` AWS (SageMaker, S3, IAM) · `skill14` Docker · `skill15` GitHub Actions · `skill17` MongoDB · `skill18` Redis · `skill19` BullMQ · `skill20` Node.js · `skill22` Git
 
 </details>

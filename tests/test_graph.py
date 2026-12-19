@@ -151,7 +151,7 @@ def test_state_history_has_one_checkpoint_per_superstep(sample_resume, sample_jo
 
     nexts = [tuple(sorted(snap.next)) for snap in graph.get_state_history(config)][::-1]
     assert nexts == [("__start__",), ("job_analyst", "parser"), ("gap_analyzer",),
-                     ("rewriter",), ("review",), ("confirm",), ()]  # the subgraph is one step
+                     ("rewriter",), ("review",), ("confirm",), ("assemble",), ()]  # subgraph = one step
 
 
 def test_threads_are_separate_runs(sample_resume, sample_job):
@@ -166,10 +166,13 @@ def test_checkpoint_restores_our_types_without_warnings(sample_resume, sample_jo
     config = {"configurable": {"thread_id": "run-1"}}
     llm = fake_llm(sample_resume, sample_job, critic=[bad("rw0", "SQL")] * MAX_PASSES,
                    revise=[rev("Wrote SQL reports now"), rev("Wrote SQL reports")])
-    graph.invoke(inputs(), config, context=PipelineContext(llm=llm))
+    ctx = PipelineContext(llm=llm)
+    graph.invoke(inputs(), config, context=ctx)  # pauses at confirm
+    graph.invoke(Command(resume={"decisions": {"rw0": True}}), config, context=ctx)  # to the end
     values = graph.get_state(config).values  # loaded back from the checkpoint
     assert type(values["rewrites"]).__name__ == "RewriteResult"
     assert type(values["reports"][0]).__name__ == "CritiqueReport"
+    assert type(values["assembled"]).__name__ == "AssembledResume"
     assert "unregistered" not in caplog.text and "Blocked" not in caplog.text
 
 
@@ -217,3 +220,24 @@ def test_approved_rewrite_is_accepted_without_new_llm_calls(paused):
 def test_rejected_or_unanswered_rewrite_is_removed(paused, answer):
     state = paused[4](answer)
     assert state["rewrites"].all_rewrites() == [] and state["decisions"] == {"rw0": False}
+
+
+# ---- final assembly ----
+def test_assembled_resume_has_confirmed_rewrites_in_place(paused):
+    _, graph, config, _, resume = paused
+    state = resume({"decisions": {"rw0": True}})
+    a = state["assembled"]
+    assert a.resume.experience[1].bullet_points[0].text == "Wrote SQL reports for the team"
+    assert a.sections[0] == "summary" and set(a.sections) >= {"education", "experience", "skills"}
+    assert type(graph.get_state(config).values["assembled"]).__name__ == "AssembledResume"
+
+
+def test_rejected_rewrite_leaves_the_original_bullet(paused):
+    state = paused[4]({"decisions": {"rw0": False}})
+    assert state["assembled"].resume.experience[1].bullet_points[0].text == "Wrote SQL reports"
+
+
+def test_assembled_resume_is_reordered_for_the_job(pipeline):
+    state, _ = pipeline(critic=[ok("rw0")])
+    # gap: skill1 (SQL) matches a must-have, skill0 (Python) matches nothing
+    assert [s.text for s in state["assembled"].resume.skills] == ["SQL", "Python"]

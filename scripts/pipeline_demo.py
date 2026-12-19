@@ -7,7 +7,8 @@ The graph streams each node's output as it finishes. If rewrites need your confi
 the run pauses and asks you in the terminal, then continues. Afterwards the gap analyzer
 runs again on the final resume to show the score change. Raw outputs are cached in
 data/eval/pipeline_demo/ (gitignored). The markdown report has the candidate's name and
-contact details redacted, so it can be published.
+contact details redacted, so it can be published. The final resume is written as a DOCX
+to data/private/ (gitignored: it has the candidate's real name).
 """
 import argparse
 import json
@@ -22,9 +23,11 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 
 from backend.agents.gap_analyzer import analyze_gaps
-from backend.agents.rewriter import _bullet_texts, apply_rewrites
-from backend.graph.pipeline import PipelineContext, build_graph, checkpoint_serde
+from backend.agents.rewriter import _bullet_texts
+from backend.assembly.docx_render import render_docx
+from backend.graph.pipeline import PipelineContext, assemble_node, build_graph, checkpoint_serde
 from backend.llm.client import MODELS, LLMClient
+from backend.schemas.assembled_resume import AssembledResume
 from backend.schemas.critique_report import CritiqueReport
 from backend.schemas.gap_report import GapReport
 from backend.schemas.job_posting import JobPosting
@@ -34,8 +37,9 @@ from backend.schemas.rewrite_result import RewriteResult
 ROOT = Path(__file__).resolve().parent.parent
 CACHE_DIR = ROOT / "data" / "eval" / "pipeline_demo"
 DEFAULT_OUT = ROOT / "docs" / "notes" / "v0_pipeline_demo.md"
+DOCX_DIR = ROOT / "data" / "private"
 EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+")
-CACHE_VERSION = 2  # graph run: critic loop and confirmation included
+CACHE_VERSION = 3  # 2: graph run with critic loop and confirmation; 3: assembled resume
 
 
 # ---- running ----
@@ -66,6 +70,9 @@ def summary(node: str, u: dict) -> str:
         d = u.get("decisions", {})
         return (f"approved {[i for i, y in d.items() if y] or 'none'}, "
                 f"rejected {[i for i, y in d.items() if not y] or 'none'}") if d else "nothing to confirm"
+    if node == "assemble":
+        order = [s for s in u["assembled"].sections if s in ("education", "experience")]
+        return f"final resume reordered; {order[0]} before {order[1]}"
     return ""
 
 
@@ -116,12 +123,11 @@ def run(resume_pdf: Path, job_txt: Path, llm: LLMClient, ask=ask_in_terminal) ->
             inp = None
 
     state = graph.get_state(config).values
-    final = state["rewrites"]
+    final, assembled = state["rewrites"], state["assembled"]
     before = llm.tokens_by_agent.get("gap_analyzer", 0)
     if final.rewritten_bullets:
         print("re-scoring the final resume ...", flush=True)
-        gap_final = analyze_gaps(apply_rewrites(state["resume"], final.rewritten_bullets),
-                                 state["job"], llm)
+        gap_final = analyze_gaps(assembled.resume, state["job"], llm)
     else:
         gap_final = state["gap"]
     t = dict(llm.tokens_by_agent)
@@ -147,7 +153,8 @@ def run(resume_pdf: Path, job_txt: Path, llm: LLMClient, ask=ask_in_terminal) ->
             "rewrite": first["rewrites"].model_dump(), "dropped": first["dropped"],
             "loop": loop, "finalized": finalized.model_dump(),
             "question": asked, "decisions": state.get("decisions", {}),
-            "final": final.model_dump(), "gap_final": gap_final.model_dump()}
+            "final": final.model_dump(), "assembled": assembled.model_dump(),
+            "gap_final": gap_final.model_dump()}
 
 
 # ---- redaction ----
@@ -200,31 +207,34 @@ def dates(start, end) -> str:
     return f" ({span})" if span else ""
 
 
-def render_resume(resume: Resume) -> list[str]:
+def render_resume(resume: Resume, sections: list[str] | None = None) -> list[str]:
+    order = sections or ["summary", "experience", "education", "projects", "skills",
+                         "certifications", "languages", "awards", "publications"]
     lines = []
-    if resume.summary:
-        lines += ["**Summary**", "", f"- `summary` {resume.summary.text}", ""]
-    for heading, entries in (("Experience", resume.experience), ("Education", resume.education),
-                             ("Projects", resume.projects)):
-        if not entries:
+    for name in order:
+        if name == "summary":
+            if resume.summary:
+                lines += ["**Summary**", "", f"- `summary` {resume.summary.text}", ""]
             continue
-        lines += [f"**{heading}**", ""]
-        for e in entries:
-            if heading == "Experience":
-                head = f"{e.title}, {e.company}{dates(e.start_date, e.end_date)}"
-            elif heading == "Education":
-                head = e.degree + (f" in {e.field_of_study}" if e.field_of_study else "")
-                head += f", {e.institution}{dates(e.start_date, e.end_date)}"
-                head += f", GPA {e.gpa}" if e.gpa is not None else ""
-            else:
-                head = e.name + (f": {e.description}" if e.description else "")
-            lines.append(f"- `{e.id}` *{head}*")
-            lines += [f"  - `{b.id}` {b.text}" for b in e.bullet_points]
-        lines.append("")
-    for heading, items in (("Skills", resume.skills), ("Certifications", resume.certifications),
-                           ("Languages", resume.languages), ("Awards", resume.awards),
-                           ("Publications", resume.publications)):
-        if items:
+        items = getattr(resume, name)
+        if not items:
+            continue
+        heading = name.capitalize()
+        if name in ("experience", "education", "projects"):
+            lines += [f"**{heading}**", ""]
+            for e in items:
+                if name == "experience":
+                    head = f"{e.title}, {e.company}{dates(e.start_date, e.end_date)}"
+                elif name == "education":
+                    head = e.degree + (f" in {e.field_of_study}" if e.field_of_study else "")
+                    head += f", {e.institution}{dates(e.start_date, e.end_date)}"
+                    head += f", GPA {e.gpa}" if e.gpa is not None else ""
+                else:
+                    head = e.name + (f": {e.description}" if e.description else "")
+                lines.append(f"- `{e.id}` *{head}*")
+                lines += [f"  - `{b.id}` {b.text}" for b in e.bullet_points]
+            lines.append("")
+        else:
             lines += [f"**{heading}**", "", " · ".join(f"`{b.id}` {b.text}" for b in items), ""]
     return lines
 
@@ -236,8 +246,8 @@ def render(data: dict) -> str:
     gap = GapReport.model_validate(data["gap"])
     result = RewriteResult.model_validate(data["rewrite"])
     finalized = RewriteResult.model_validate(data["finalized"])
-    final = RewriteResult.model_validate(data["final"])
     gap_final = GapReport.model_validate(data["gap_final"])
+    assembled = AssembledResume.model_validate(data["assembled"])
     texts = _bullet_texts(resume)
     req_text = {r.id: r.text for _, r in requirements(job)}
     tokens = data["tokens"]
@@ -389,10 +399,27 @@ def render(data: dict) -> str:
         L += [f"| `{r.id}` | {cell(r.text)} | {a} | {b} |" for r, a, b in changed]
     else:
         L.append("No verdict changed.")
-    L += ["", "<details><summary>Final resume</summary>", ""]
-    L += render_resume(apply_rewrites(resume, final.rewritten_bullets))
+    L += ["", "## Final resume", "",
+          "The confirmed rewrites in place, reordered for the job: bullets and skills by the "
+          "requirements they support, projects by the distinct requirements they cover, "
+          "experience reverse-chronological. "
+          + ("Education comes first: the degree is ongoing or recent. "
+             if assembled.sections.index("education") < assembled.sections.index("experience")
+             else "Experience comes first. ")
+          + "The demo also renders it as an ATS-safe DOCX, kept private.", "",
+          "<details><summary>Final resume</summary>", ""]
+    L += render_resume(assembled.resume, assembled.sections)
     L += ["</details>", ""]
     return "\n".join(L)
+
+
+def assemble_from_cache(data: dict) -> AssembledResume:
+    """Run the assemble node on cached outputs: nodes are plain functions of the state."""
+    state = {"resume": Resume.model_validate(data["resume"]),
+             "job": JobPosting.model_validate(data["job"]),
+             "gap": GapReport.model_validate(data["gap"]),
+             "rewrites": RewriteResult.model_validate(data["final"])}
+    return assemble_node(state)["assembled"]
 
 
 def main() -> None:
@@ -407,6 +434,9 @@ def main() -> None:
     cache = CACHE_DIR / f"{args.resume.stem}__{args.job.stem}.json"
     if args.from_cache:
         data = json.loads(cache.read_text())
+        if data.get("version") == 2:  # cached before assembly existed: assemble it now
+            data["assembled"] = assemble_from_cache(data).model_dump()
+            data["version"] = CACHE_VERSION
         if data.get("version") != CACHE_VERSION:
             raise SystemExit("cache is from the old pipeline demo; run without --from-cache")
     else:
@@ -419,6 +449,9 @@ def main() -> None:
     hide = sensitive_strings(Resume.model_validate(data["resume"]))
     args.out.write_text(redact(render(data), hide))
     print(f"wrote {args.out.relative_to(ROOT)}")
+    docx = DOCX_DIR / f"{args.resume.stem}__{args.job.stem}.docx"
+    docx.write_bytes(render_docx(AssembledResume.model_validate(data["assembled"])))
+    print(f"wrote {docx.relative_to(ROOT)}")
 
 
 if __name__ == "__main__":
