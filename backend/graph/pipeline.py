@@ -4,16 +4,19 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
+from langgraph.types import interrupt
 
 from backend.agents.critic import MAX_PASSES, critique, finish_review
 from backend.agents.gap_analyzer import analyze_gaps
 from backend.agents.job_analyst import extract_job_posting
 from backend.agents.resume_parser import parse_resume
-from backend.agents.rewriter import apply_revisions, revise_rewrites, rewrite_resume
+from backend.agents.rewriter import (
+    _bullet_texts, apply_revisions, revise_rewrites, rewrite_resume,
+)
 from backend.graph.state import PipelineState
 from backend.llm.client import FakeLLMClient, LLMClient
 from backend.schemas import (
-    CritiqueIssue, CritiqueReport, GapReport, JobPosting, Resume, RewriteResult,
+    CritiqueIssue, CritiqueReport, GapReport, JobPosting, PendingRewrite, Resume, RewriteResult,
 )
 
 # Types a checkpoint may rebuild when loaded; any other type is refused.
@@ -85,8 +88,38 @@ def finalize_node(state: PipelineState):
                                       set(state["unjudged"]))}
 
 
+# ---- confirmation: the user approves or rejects each pending rewrite ----
+
+def pending_view(p: PendingRewrite, sources: dict[str, str]) -> dict:
+    """What the user sees for one pending rewrite. Plain dicts: it goes to a UI."""
+    why = [f"adds terms your resume doesn't state: {', '.join(p.new_terms)}"] if p.new_terms else []
+    why += [f"adds numbers: {', '.join(p.new_numbers)}"] if p.new_numbers else []
+    why += [f'critic, {i.type}: "{i.words}"' for i in p.critic_issues]
+    return {"rewrite_id": p.rewrite.id, "new_text": p.rewrite.new_text,
+            "sources": [sources[i] for i in p.rewrite.source_bullet_ids], "why": why}
+
+
+def confirm_node(state: PipelineState):
+    result = state["rewrites"]
+    if not result.needs_confirmation:
+        return {}  # nothing to ask: no pause
+    sources = _bullet_texts(state["resume"])
+    # Pauses the run here. On resume the node starts over and interrupt() returns the answer:
+    # Command(resume={"decisions": {rewrite_id: bool}}). The envelope keeps the dict non-empty;
+    # LangGraph reads an empty dict as a map of interrupt ids, not as an answer.
+    answer = interrupt({"pending": [pending_view(p, sources) for p in result.needs_confirmation]})
+    chosen = answer.get("decisions") if isinstance(answer, dict) else None
+    chosen = chosen if isinstance(chosen, dict) else {}
+    decisions = {p.rewrite.id: chosen.get(p.rewrite.id) is True  # unanswered = rejected
+                 for p in result.needs_confirmation}
+    approved = [p.rewrite for p in result.needs_confirmation if decisions[p.rewrite.id]]
+    return {"rewrites": RewriteResult(rewritten_bullets=result.rewritten_bullets + approved),
+            "decisions": decisions}
+
+
 def build_graph(checkpointer: BaseCheckpointSaver | None = None):
-    """With a checkpointer, state is saved after every superstep; runs need a thread_id."""
+    """With a checkpointer, state is saved after every superstep; runs need a thread_id.
+    A run with pending rewrites pauses at confirm, so it needs one too."""
     g = StateGraph(PipelineState, context_schema=PipelineContext)
     g.add_node("parser", parser_node)
     g.add_node("job_analyst", job_analyst_node)
@@ -95,6 +128,7 @@ def build_graph(checkpointer: BaseCheckpointSaver | None = None):
     g.add_node("critic", critic_node)
     g.add_node("revise", revise_node)
     g.add_node("finalize", finalize_node)
+    g.add_node("confirm", confirm_node)
 
     g.add_edge(START, "parser")  # two edges from START: both run in parallel
     g.add_edge(START, "job_analyst")
@@ -103,5 +137,6 @@ def build_graph(checkpointer: BaseCheckpointSaver | None = None):
     g.add_edge("rewriter", "critic")
     g.add_conditional_edges("critic", route_after_critic, ["revise", "finalize"])
     g.add_edge("revise", "critic")  # the loop
-    g.add_edge("finalize", END)
+    g.add_edge("finalize", "confirm")
+    g.add_edge("confirm", END)
     return g.compile(checkpointer=checkpointer)

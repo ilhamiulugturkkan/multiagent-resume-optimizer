@@ -3,6 +3,7 @@ import pymupdf
 import pytest
 
 from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.types import Command
 
 from backend.agents.critic import MAX_PASSES
 from backend.graph.pipeline import PipelineContext, build_graph, checkpoint_serde
@@ -68,8 +69,11 @@ def inputs():
 
 
 def run(sample_resume, sample_job, critic=(), revise=()):
+    """Runs until the end or the confirm pause; a run that may pause needs a checkpointer."""
     llm = fake_llm(sample_resume, sample_job, critic, revise)
-    return build_graph().invoke(inputs(), context=PipelineContext(llm=llm)), llm
+    graph = build_graph(checkpointer=InMemorySaver(serde=checkpoint_serde()))
+    config = {"configurable": {"thread_id": "t"}}
+    return graph.invoke(inputs(), config, context=PipelineContext(llm=llm)), llm
 
 
 @pytest.fixture
@@ -147,7 +151,7 @@ def test_state_history_has_one_checkpoint_per_superstep(sample_resume, sample_jo
 
     nexts = [tuple(sorted(snap.next)) for snap in graph.get_state_history(config)][::-1]
     assert nexts == [("__start__",), ("job_analyst", "parser"), ("gap_analyzer",),
-                     ("rewriter",), ("critic",), ("finalize",), ()]
+                     ("rewriter",), ("critic",), ("finalize",), ("confirm",), ()]
 
 
 def test_threads_are_separate_runs(sample_resume, sample_job):
@@ -167,3 +171,49 @@ def test_checkpoint_restores_our_types_without_warnings(sample_resume, sample_jo
     assert type(values["rewrites"]).__name__ == "RewriteResult"
     assert type(values["reports"][0]).__name__ == "CritiqueReport"
     assert "unregistered" not in caplog.text and "Blocked" not in caplog.text
+
+
+# ---- confirmation ----
+@pytest.fixture
+def paused(sample_resume, sample_job):
+    """A run paused at confirm: rw0 is still flagged after the last critic pass."""
+    llm = fake_llm(sample_resume, sample_job, critic=[bad("rw0", "SQL")] * MAX_PASSES,
+                   revise=[rev("Wrote SQL reports now"), rev("Wrote SQL reports for the team")])
+    graph = build_graph(checkpointer=InMemorySaver(serde=checkpoint_serde()))
+    config = {"configurable": {"thread_id": "t"}}
+    ctx = PipelineContext(llm=llm)
+    out = graph.invoke(inputs(), config, context=ctx)
+    resume = lambda answer: graph.invoke(Command(resume=answer), config, context=ctx)
+    return out, graph, config, llm, resume
+
+
+def test_run_with_nothing_pending_does_not_pause(pipeline):
+    state, _ = pipeline(critic=[ok("rw0")])
+    assert "__interrupt__" not in state and "decisions" not in state
+
+
+def test_pending_rewrite_pauses_the_run_with_what_the_user_needs(paused):
+    out, graph, config, _, _ = paused
+    assert graph.get_state(config).next == ("confirm",)
+    (item,) = out["__interrupt__"][0].value["pending"]
+    assert item == {"rewrite_id": "rw0", "new_text": "Wrote SQL reports for the team",
+                    "sources": ["Wrote SQL reports"], "why": ['critic, fabrication: "SQL"']}
+
+
+def test_approved_rewrite_is_accepted_without_new_llm_calls(paused):
+    _, graph, config, llm, resume = paused
+    calls = len(llm.calls)
+    state = resume({"decisions": {"rw0": True}})
+    assert llm.calls[calls:] == []
+    assert [rb.id for rb in state["rewrites"].rewritten_bullets] == ["rw0"]
+    assert state["rewrites"].needs_confirmation == [] and state["decisions"] == {"rw0": True}
+    assert graph.get_state(config).next == ()
+
+
+@pytest.mark.parametrize("answer", [
+    {"decisions": {"rw0": False}}, {"decisions": {}}, {"decisions": {"rw0": "yes"}},
+    {"decisions": "approve all"}, {"rw0": True}, "approve all",  # no envelope: not an answer
+])
+def test_rejected_or_unanswered_rewrite_is_removed(paused, answer):
+    state = paused[4](answer)
+    assert state["rewrites"].all_rewrites() == [] and state["decisions"] == {"rw0": False}

@@ -23,3 +23,5 @@ class PipelineState(TypedDict, total=False):
     unjudged: list[str]  # ids the last pass gave no usable verdict
     reports: Annotated[list[CritiqueReport], operator.add]  # one per pass, appended
     withdrawn: Annotated[list[str], operator.add]  # rewrites the reviser gave up on
+    # confirmation
+    decisions: dict[str, bool]  # pending rewrite id -> approved by the user
