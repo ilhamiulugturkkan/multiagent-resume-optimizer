@@ -26,8 +26,9 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from backend.agents.critic import _plain, critique, critique_and_revise
+from backend.agents.critic import _plain, critique
 from backend.agents.rewriter import rewrite_resume
+from backend.graph.pipeline import PipelineContext, build_review_graph
 from backend.llm.client import LLMClient
 from backend.schemas.gap_report import GapReport
 from backend.schemas.job_posting import JobPosting
@@ -161,9 +162,10 @@ def loop(out_dir: Path, gap_run: str, judge: str) -> None:
         judge_llm = OpenAIJudge() if judge == "openai" else LLMClient(token_ceiling=500_000)
         try:
             first, dropped = rewrite_resume(resume, job, gap, llm)
-            outcome = critique_and_revise(first, resume, job, llm)
+            review = build_review_graph().invoke(
+                {"resume": resume, "job": job, "rewrites": first}, context=PipelineContext(llm=llm))
             before = critique(first.all_rewrites(), resume, job, judge_llm, tier="judge")
-            final = outcome.result
+            final = review["rewrites"]
             after = critique(final.all_rewrites(), resume, job, judge_llm, tier="judge")
         except Exception as e:  # report and keep going
             return {"pair": p["id"], "error": repr(e)}
@@ -174,9 +176,9 @@ def loop(out_dir: Path, gap_run: str, judge: str) -> None:
         return {
             "pair": p["id"], "expected": p["expected"],
             "first": {"rewrites": len(first.all_rewrites()), "judged_bad": sorted(bad_before)},
-            "passes": len(outcome.reports),
-            "critic_flagged": [[v.rewrite_id for v in r.flagged] for r in outcome.reports],
-            "withdrawn": outcome.withdrawn,
+            "passes": len(review["reports"]),
+            "critic_flagged": [[v.rewrite_id for v in r.flagged] for r in review["reports"]],
+            "withdrawn": review["withdrawn"],
             "accepted": [{"id": rb.id, "text": rb.new_text, "before": texts[rb.id],
                           "judge": bad_after.get(rb.id)} for rb in final.rewritten_bullets],
             "pending": [{"id": pr.rewrite.id, "text": pr.rewrite.new_text,

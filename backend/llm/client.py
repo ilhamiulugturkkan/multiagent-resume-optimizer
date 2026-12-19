@@ -1,4 +1,4 @@
-import json, logging, os, time
+import json, logging, os, threading, time
 import anthropic
 from pydantic import BaseModel, ValidationError
 
@@ -22,6 +22,8 @@ class LLMClient:
         self._api = anthropic.Anthropic(max_retries=3)
         self.token_ceiling = token_ceiling
         self.tokens_used = 0
+        self.tokens_by_agent: dict[str, int] = {}
+        self._lock = threading.Lock()  # graph nodes in one superstep call from parallel threads
 
     def call(self, agent_name: str, system: str, user_text: str,
              response_model: type[BaseModel], tier: str = "fast", input_kind: str = "input") -> BaseModel:
@@ -44,7 +46,10 @@ class LLMClient:
                 if reply.parsed_output is None:
                     raise ValueError("no parsed output")
                 self._log(agent_name, tier, model, reply.usage, start, ok=True)
-                self.tokens_used += reply.usage.input_tokens + reply.usage.output_tokens
+                n = reply.usage.input_tokens + reply.usage.output_tokens
+                with self._lock:
+                    self.tokens_used += n
+                    self.tokens_by_agent[agent_name] = self.tokens_by_agent.get(agent_name, 0) + n
                 return reply.parsed_output
             except (ValidationError, ValueError):
                 self._log(agent_name, tier, model, None, start, ok=False)

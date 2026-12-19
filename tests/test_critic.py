@@ -122,7 +122,10 @@ def test_good_verdict_from_first_reply_is_kept(resume, job, rewrites):
 
 
 # ---- revise mode ----
-from backend.agents.critic import MAX_PASSES, critique_and_revise  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
+
+from backend.agents.critic import MAX_PASSES  # noqa: E402
+from backend.graph.pipeline import PipelineContext, build_review_graph  # noqa: E402
 from backend.agents.rewriter import REVISER_SYSTEM, apply_revisions, render_revise_input  # noqa: E402
 from backend.schemas.rewrite_result import (  # noqa: E402
     PendingRewrite, RevisedRewrite, RevisionDraft, RewriteResult,
@@ -183,7 +186,11 @@ def test_ignored_revisions_leave_rewrite_flagged(resume, job, result, draft):
 def loop(resume, job, result, critic_replies, revisions):
     llm = FakeLLMClient({"critic": [Critique(verdicts=list(v)) for v in critic_replies],
                          "rewriter_revise": list(revisions)})
-    return critique_and_revise(result, resume, job, llm), llm
+    state = build_review_graph().invoke({"resume": resume, "job": job, "rewrites": result},
+                                        context=PipelineContext(llm=llm))
+    out = SimpleNamespace(result=state["rewrites"], reports=state["reports"],
+                          withdrawn=state["withdrawn"])
+    return out, llm
 
 
 def test_clean_rewrites_pass_in_one_call(resume, job, result):

@@ -125,6 +125,14 @@ def test_tokens_accumulate_across_calls(make_client):
     assert c.tokens_used == 165
 
 
+def test_tokens_are_counted_per_agent(make_client):
+    c = make_client(_reply(tin=100, tout=50), _reply(tin=10, tout=5), _reply(tin=1, tout=1))
+    _call(c, agent_name="critic")
+    _call(c, agent_name="rewriter")
+    _call(c, agent_name="critic")
+    assert c.tokens_by_agent == {"critic": 152, "rewriter": 15}
+
+
 def test_budget_exceeded_blocks_call(make_client):
     c = make_client(_reply(tin=60, tout=40), _reply(), token_ceiling=100)
     _call(c)  # uses 100, reaching the ceiling
