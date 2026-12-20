@@ -48,3 +48,14 @@ def sample_job() -> JobPosting:
         nice_to_have_skills=[SkillBulletPoint(kind="hard", text="Docker")],
         keywords=["pytorch", "sql"],
     )
+
+@pytest.fixture
+def store(tmp_path):
+    """A RunStore on a throwaway SQLite file: same SQL code as Postgres, no server needed.
+    create_all is fine here; test_migrations checks the migration builds the same tables."""
+    from sqlalchemy import create_engine
+    from backend.api.store import RunStore, metadata
+    engine = create_engine(f"sqlite:///{tmp_path / 'runs.db'}")
+    metadata.create_all(engine)
+    yield RunStore(engine)
+    engine.dispose()
