@@ -9,7 +9,7 @@ from pydantic import BaseModel
 from backend.llm.client import FakeLLMClient, LLMClient
 from backend.schemas.assign_ids import assign_resume_ids
 from backend.schemas.resume import Resume
-from backend.text_extraction import extract_pdf_text
+from backend.text_extraction import extract_pdf_text_isolated
 
 RESUME_PARSER_SYSTEM = """You extract structured data from the text of a resume.
 
@@ -98,7 +98,7 @@ def parse_resume(source: str | Path | bytes,
     Leave llm out to have one created; pass the pipeline's client so the calls count
     toward its token budget. Text PDFs take one LLM call, OCR'd PDFs two.
     """
-    extracted = extract_pdf_text(source)  # fails fast on bad files, before any client is built
+    extracted = extract_pdf_text_isolated(source)  # fails fast on bad files, before any client is built
     llm = llm or LLMClient()
     text = clean_ocr_text(extracted.text, llm) if extracted.used_ocr else extracted.text
     return structure_resume(text, llm)

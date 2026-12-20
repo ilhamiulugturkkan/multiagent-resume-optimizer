@@ -27,6 +27,7 @@ runs = Table(
     Column("error", Text),
     Column("decisions", JSON),  # saved before resuming, so a crash can't lose the answer
     Column("created_at", DateTime(timezone=True), nullable=False, index=True),
+    Column("recoveries", Integer, nullable=False, server_default="0"),  # restarts it was resumed after
 )
 
 run_events = Table(
@@ -56,6 +57,7 @@ class Run:
     error: str | None
     decisions: dict[str, bool] | None
     created_at: datetime
+    recoveries: int = 0
 
 
 def ours(name, type_, parent_names) -> bool:
@@ -93,6 +95,13 @@ class RunStore:
     def set_status(self, run_id: str, status: Status, error: str | None = None) -> None:
         with self.engine.begin() as c:
             c.execute(update(runs).where(runs.c.id == run_id).values(status=status, error=error))
+
+    def add_recovery(self, run_id: str) -> int:
+        """Count one more restart this run is resumed after. Returns the new count."""
+        with self.engine.begin() as c:
+            return c.execute(update(runs).where(runs.c.id == run_id)
+                             .values(recoveries=runs.c.recoveries + 1)
+                             .returning(runs.c.recoveries)).scalar_one()
 
     def claim_for_answer(self, run_id: str, decisions: dict[str, bool]) -> bool:
         """One UPDATE checks and claims: of two answers racing, exactly one wins."""

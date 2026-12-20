@@ -5,7 +5,7 @@ import pytest
 from langgraph.checkpoint.memory import InMemorySaver
 
 from backend.agents.critic import MAX_PASSES
-from backend.api.runs import LOST_ERROR, RunManager
+from backend.api.runs import LOST_ERROR, MAX_RECOVERIES, REPEATED_ERROR, RunManager
 from backend.graph.pipeline import build_graph, checkpoint_serde
 from backend.llm.client import FakeLLMClient
 from test_api import Inline
@@ -57,6 +57,23 @@ def test_recover_continues_a_run_cut_off_mid_way(server, sample_resume, sample_j
     assert restarted.store.get(run.id).status == "done"
     assert llm.calls == ["rewriter", "critic"]  # parser, job analyst, gap analyzer weren't rerun
     assert nodes(restarted, run.id)[2:] == NODES  # each node's event once
+
+
+def test_a_run_that_keeps_crashing_the_server_is_failed(server, sample_resume, sample_job):
+    # e.g. a PDF that kills the process: each restart would resume it and die again
+    crashing = fake_llm(sample_resume, sample_job, cls=CrashAtRewriter)
+    with pytest.raises(Crash):
+        start(server(crashing))
+    (run,) = server(crashing).store.unfinished()
+    for _ in range(MAX_RECOVERIES):
+        with pytest.raises(Crash):
+            server(fake_llm(sample_resume, sample_job, cls=CrashAtRewriter)).recover()
+    llm = fake_llm(sample_resume, sample_job, critic=[ok("rw0")])
+    last = server(llm)
+    last.recover()
+    assert last.store.get(run.id).status == "failed"
+    assert last.store.get(run.id).error == REPEATED_ERROR
+    assert llm.calls == []  # not run again
 
 
 def test_recover_applies_an_answer_saved_before_the_crash(server, sample_resume, sample_job):

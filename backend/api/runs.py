@@ -19,6 +19,9 @@ logger = logging.getLogger(__name__)
 
 GENERIC_ERROR = "The run failed. Please try again."
 LOST_ERROR = "The run was interrupted before it started. Please start a new one."
+REPEATED_ERROR = "The run was interrupted too many times. Please start a new one."
+# Resumes after a restart. A run whose input kills the server would otherwise kill each new one.
+MAX_RECOVERIES = 2
 
 
 class RunManager:
@@ -86,14 +89,17 @@ class RunManager:
             snapshot = self.graph.get_state(self._config(run.id))
             if not snapshot.values:  # died before the first checkpoint: the inputs are gone
                 self.store.set_status(run.id, "failed", LOST_ERROR)
-            elif snapshot.interrupts:  # at the pause: answered only if the answer was saved
-                if run.decisions is None:
-                    self.store.set_status(run.id, "awaiting_confirmation")
-                else:
-                    self.executor.submit(self._execute, run.id,
-                                         Command(resume={"decisions": run.decisions}))
+            elif snapshot.interrupts and run.decisions is None:  # at the pause, not yet answered
+                self.store.set_status(run.id, "awaiting_confirmation")
             elif not snapshot.next:  # finished; only the status update was lost
                 self.store.set_status(run.id, "done")
+            elif self.store.add_recovery(run.id) > MAX_RECOVERIES:  # counted before it runs again
+                logger.warning("run %s failed: interrupted %d times", run.id, MAX_RECOVERIES + 1)
+                self.store.set_status(run.id, "failed", REPEATED_ERROR)
+                continue
+            elif snapshot.interrupts:  # the saved answer, applied
+                self.executor.submit(self._execute, run.id,
+                                     Command(resume={"decisions": run.decisions}))
             else:  # None: continue from the last checkpoint, finished nodes aren't rerun
                 self.executor.submit(self._execute, run.id, None)
             logger.info("recovered run %s", run.id)
