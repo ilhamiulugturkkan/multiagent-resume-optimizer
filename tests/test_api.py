@@ -338,3 +338,57 @@ def test_only_our_frontend_may_call_from_a_browser(sample_resume, sample_job, cl
     assert ok_.headers["access-control-allow-origin"] == ORIGIN
     evil = client.options("/runs", headers={"Origin": "https://evil.example", **preflight})
     assert "access-control-allow-origin" not in evil.headers
+
+
+# Operations: health checks and logs
+
+def test_health_needs_no_login(client_for):
+    client = client_for(FakeLLMClient({}))
+    assert client.get("/health").json() == {"status": "ok"}
+
+
+def test_ready_answers_only_while_the_database_does(client_for, store, monkeypatch):
+    client = client_for(FakeLLMClient({}))
+    assert client.get("/ready").status_code == 200
+
+    def down():
+        raise ConnectionError("database unreachable")
+    monkeypatch.setattr(store, "ping", down)
+    assert client.get("/ready").status_code == 503
+
+
+def test_every_response_has_its_own_request_id(client_for):
+    client = client_for(FakeLLMClient({}))
+    first, second = client.get("/health"), client.get("/runs/abc")  # a success and a 401
+    ids = first.headers["x-request-id"], second.headers["x-request-id"]
+    assert all(len(i) == 32 for i in ids) and ids[0] != ids[1]
+
+
+def test_a_client_cannot_choose_its_request_id(client_for):
+    client = client_for(FakeLLMClient({}))
+    assert client.get("/health", headers={"X-Request-ID": "fake"}).headers["x-request-id"] != "fake"
+
+
+def test_each_request_is_logged_once_without_its_token(sample_resume, sample_job, client_for,
+                                                      json_logs):
+    client = client_for(fake_llm(sample_resume, sample_job))
+    response = start(client)
+    (line,) = [entry for entry in json_logs if entry["logger"] == "access"]
+    assert line["method"] == "POST" and line["path"] == "/runs" and line["status"] == 202
+    assert line["user"] == "user_alice" and isinstance(line["duration_ms"], int)
+    assert line["request_id"] == response.headers["x-request-id"]
+    token = ALICE["Authorization"].removeprefix("Bearer ")
+    assert token not in json.dumps(json_logs)
+
+
+def test_health_probes_are_not_logged(client_for, json_logs):
+    client = client_for(FakeLLMClient({}))
+    client.get("/health"), client.get("/ready")
+    assert [entry for entry in json_logs if entry["logger"] == "access"] == []
+
+
+def test_a_failed_run_is_logged_with_its_run_id(client_for, json_logs):
+    client = client_for(FakeLLMClient({}))  # every agent call raises KeyError
+    run_id = start(client).json()["run_id"]
+    (line,) = [entry for entry in json_logs if entry["message"] == "run failed"]
+    assert line["run_id"] == run_id and "KeyError" in line["exception"]

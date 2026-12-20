@@ -1,4 +1,8 @@
+import json
+import logging
+
 import pytest
+from backend.api.logs import JsonFormatter
 from backend.schemas import (
     Resume, ContactInfo, Summary, ExperienceEntry, EducationEntry,
     ProjectEntry, BulletPoint, JobPosting, SkillBulletPoint,
@@ -59,3 +63,22 @@ def store(tmp_path):
     metadata.create_all(engine)
     yield RunStore(engine)
     engine.dispose()
+
+
+@pytest.fixture
+def json_logs():
+    """Every INFO+ log line during the test, as the production formatter writes it."""
+    lines = []
+
+    class Collect(logging.Handler):
+        def emit(self, record):
+            lines.append(json.loads(self.format(record)))
+
+    handler, root = Collect(), logging.getLogger()
+    handler.setFormatter(JsonFormatter())
+    level = root.level
+    root.addHandler(handler)
+    root.setLevel(logging.INFO)
+    yield lines
+    root.removeHandler(handler)
+    root.setLevel(level)

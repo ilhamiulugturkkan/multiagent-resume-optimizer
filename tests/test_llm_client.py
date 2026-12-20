@@ -1,6 +1,5 @@
 """Tests for backend.llm.client. The Anthropic SDK is replaced with a stub, so no
 network call and no API key are needed."""
-import json
 import logging
 from types import SimpleNamespace
 
@@ -211,7 +210,7 @@ def test_successful_retry_counts_only_the_good_reply(make_client):
 
 # ---- logging ----
 def _records(caplog):
-    return [json.loads(r.getMessage()) for r in caplog.records if r.name == "llm"]
+    return [vars(r) for r in caplog.records if r.name == "llm"]  # the extra={...} fields
 
 
 def test_success_log_has_tokens_and_cost(make_client, caplog):

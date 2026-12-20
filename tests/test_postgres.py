@@ -8,10 +8,11 @@ import os
 import pytest
 
 from backend.api.app import build_manager
+from backend.api.migrate import migrate as migrate_all
 from backend.llm.client import FakeLLMClient
 from test_api import Inline
 from test_graph import fake_llm, ok
-from test_migrations import migrate, schema_diff
+from test_migrations import schema_diff
 from backend.api.store import daily_usage
 from test_runs import CrashAtRewriter, Crash, check_quotas, nodes, NODES, paused_llm, start
 
@@ -21,7 +22,7 @@ pytestmark = pytest.mark.skipif(not URL, reason="set TEST_DATABASE_URL to run ag
 
 @pytest.fixture(scope="module", autouse=True)
 def migrated():
-    migrate(URL)
+    migrate_all(URL)  # what runs before the app in production: ours and LangGraph's tables
 
 
 @pytest.fixture
@@ -40,6 +41,11 @@ def server():
 
 
 def test_migrations_match_the_code_on_postgres():
+    assert schema_diff(URL) == []
+
+
+def test_migrating_twice_changes_nothing():
+    migrate_all(URL)  # every deploy runs it, whether or not anything changed
     assert schema_diff(URL) == []
 
 
