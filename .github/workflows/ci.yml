@@ -4,14 +4,36 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read  # least privilege: the job's token can read the repo and nothing else
+
 jobs:
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 15  # a hung test stops here, not at GitHub's 6-hour default
+    services:
+      postgres:  # for tests/test_postgres.py: runs surviving restarts
+        image: postgres:17
+        env:
+          POSTGRES_USER: resume
+          POSTGRES_PASSWORD: resume
+          POSTGRES_DB: resume_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U resume"
+          --health-interval 2s
+          --health-retries 15
+    env:
+      TEST_DATABASE_URL: postgresql://resume:resume@localhost:5432/resume_test
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false  # don't leave the token in .git/config for later steps
       - uses: actions/setup-python@v6
         with:
           python-version: "3.11"
+          cache: pip
       - run: sudo apt-get update && sudo apt-get install -y tesseract-ocr
       - run: pip install -r requirements.txt
       - run: pytest
