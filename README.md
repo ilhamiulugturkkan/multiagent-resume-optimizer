@@ -2,59 +2,103 @@
 
 Give it a resume and a job description. It returns a tailored resume that matches the job better, and it never adds a fact that isn't already in your resume.
 
-> **Status:** work in progress. Week 1 of 10 (foundations). Live demo, eval results, and demo video will be added at launch.
+> **Status:** the pipeline and the API are done and tested. Deployment to AWS is in progress; the web frontend comes next. The live demo link will be added here.
 
 ## What it does
 
-1. **Parser** turns a PDF or DOCX resume into structured data.
-2. **Job analyst** extracts required skills, keywords, and seniority from the job description.
+1. **Parser** turns a PDF resume into structured data. Pages that are only images are read with OCR (Tesseract).
+2. **Job analyst** extracts required skills, keywords, and seniority from the job description. It runs in parallel with the parser.
 3. **Gap analyzer** compares the two and reports what matches, what is weak, and what is missing.
-4. **Rewriter** rephrases and reorders resume bullets to close the gaps, using only facts already in the resume.
-5. **Critic** reviews the rewrite for invented claims, ATS-unfriendly formatting, and keyword stuffing, and sends it back to the rewriter if it fails.
+4. **Rewriter** rephrases bullets to close the gaps, using only facts already in the resume.
+5. **Critic** checks every rewrite for invented claims, ATS-unfriendly formatting, and keyword stuffing. Flagged rewrites go back to the rewriter, for up to 3 critic passes.
+6. **Confirm:** a rewrite that is still flagged after the last pass is not applied silently. The run pauses and asks the user to approve or reject it.
+7. **Assemble** applies the approved rewrites, reorders bullets and sections for the job, and renders a DOCX.
 
 **The one rule:** the rewriter may rephrase, reorder, and tighten. It may never add a skill, tool, metric, title, or date that isn't in the source resume.
 
 ## Architecture
 
-This is a fixed workflow with one bounded loop, not a free-roaming agent. The steps are known ahead of time, and the agents have no tools, so there is nothing for a prompt injection to act on.
+This is a fixed workflow with one bounded loop, not a free-roaming agent. The steps are known ahead of time, and the agents have no tools, so a prompt injection hidden in a resume or job post has nothing to act on.
 
 ```mermaid
 flowchart LR
-    R[Resume file] --> P[Parser]
+    R[Resume PDF] --> P[Parser]
     J[Job description] --> A[Job analyst]
     P --> G[Gap analyzer]
     A --> G
     G --> W[Rewriter]
     W --> C[Critic]
     C -- revise --> W
-    C -- pass --> F[Final resume]
+    C -- done --> U{Anything still flagged?}
+    U -- yes, user decides --> S[Assemble]
+    U -- no --> S
+    S --> D[DOCX]
 ```
 
 Agents never copy text between each other. They point at it by id. Code assigns ids after each agent returns (`exp0-b1`, `skill3`, `must2`, `rw0`), and code verifies every id an LLM later cites. That check is what makes the no-fabrication rule enforceable.
 
+The graph is built with LangGraph. State is checkpointed to Postgres after every step, so a run that pauses for the user, or is cut off by a restart, continues where it stopped instead of starting over.
+
+## API
+
+A run takes a minute or more, so the API starts it in the background and returns at once (`202 Accepted`).
+
+| Method | Path | What it does |
+|---|---|---|
+| `POST` | `/runs` | Upload a resume PDF and a job description; starts a run |
+| `GET` | `/runs/{id}` | Status, and the rewrites waiting for a decision |
+| `GET` | `/runs/{id}/events` | Live progress as Server-Sent Events; a dropped connection resumes with `Last-Event-ID` |
+| `POST` | `/runs/{id}/decisions` | Approve or reject the flagged rewrites; the run continues |
+| `GET` | `/runs/{id}/resume.docx` | Download the result |
+| `DELETE` | `/runs/{id}` | Delete the run and its saved state |
+| `GET` | `/health`, `/ready` | Liveness and readiness (database reachable) for the load balancer |
+
+Interactive docs are at `/docs` while the server runs.
+
+## Security and operations
+
+| Concern | How it is handled |
+|---|---|
+| Sign-in | Clerk (GitHub or Google). The API verifies tokens with Clerk's public keys only: RS256 pinned, issuer and authorized party checked. It holds no Clerk secret. |
+| Other users' data | Every run belongs to one user; anyone else gets `404`, as if it didn't exist |
+| Cost abuse | Atomic daily quotas per user and in total, a per-user rate limit, and a token ceiling per run |
+| Malicious uploads | Sign-in is checked before the body is read; size and page limits; PDFs recognized by their bytes, not their name |
+| Browser access | CORS allows only the frontend's origin; no cookies, so no CSRF |
+| Data retention | Runs and their saved state are deleted after 12 hours |
+| Container | Non-root user, read-only filesystem, no Linux capabilities, no secrets in the image; only runtime packages installed |
+| Database rights | Migrations run as their own step, so the app's database user doesn't need to create or change tables |
+| Observability | JSON logs, one line per event, with a request id (returned as `X-Request-ID`) and the run id on every line; tokens and resume text are never logged |
+
 ## Tech stack
 
-- **Backend:** Python, Pydantic, FastAPI, LangGraph
-- **LLM:** Anthropic Claude (behind one wrapper, so the provider can be swapped)
-- **Frontend:** Next.js (planned)
-- **Data:** Postgres (planned)
-- **Infra:** Docker, GitHub Actions, Vercel, Render (planned)
+- **Backend:** Python 3.11, FastAPI, LangGraph, Pydantic, SQLAlchemy, Alembic
+- **LLM:** Anthropic Claude (Haiku 5.5 and Sonnet 5.5), behind one wrapper with retries, timeouts, and cost logging
+- **Data:** Postgres (pipeline checkpoints, runs, usage)
+- **Auth:** Clerk
+- **Infra:** Docker, GitHub Actions; AWS with Terraform (ECS Fargate, RDS, ALB) in progress
+- **Frontend:** planned
 
 ## Project structure
 
 ```
 backend/
+  agents/         one module per agent
+  graph/          the LangGraph pipeline, progress messages
   schemas/        Pydantic models, id assignment, id validation
-  agents/         one module per agent (planned)
-  graph/          LangGraph orchestration (planned)
-frontend/         Next.js app (planned)
-evals/            eval harness and reports (planned)
-data/eval/        test set of resume and job description pairs
-docs/             decisions, design notes
-tests/            pytest suite
+  assembly/       applying rewrites, reordering, DOCX rendering
+  llm/            the Claude client: retries, timeouts, token budget, cost logs
+  api/            FastAPI app, auth, runs, storage, logs, settings
+  migrations/     Alembic database migrations
+  text_extraction.py   PDF text, with OCR for image-only pages
+scripts/          pipeline demo, agent evals, dev token helper
+tests/            pytest suite (SQLite by default, Postgres when available)
+docs/             decisions and design notes
+Dockerfile, docker-compose.yml
 ```
 
 ## Run it locally
+
+You need Python 3.11, Docker, Tesseract (`brew install tesseract` or `apt-get install tesseract-ocr`), and an Anthropic API key.
 
 ```bash
 git clone https://github.com/ilhamiulugturkkan/multiagent-resume-optimizer.git
@@ -62,12 +106,48 @@ cd multiagent-resume-optimizer
 
 python -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
 
-cp .env.example .env               # then add your API key to .env
-pytest
+cp .env.example .env               # then fill in the values
+```
+
+**Tests**
+
+```bash
+pytest                             # Postgres tests are skipped
+
+docker compose up -d --wait db     # with Postgres too
+docker compose exec db createdb -U resume resume_test
+TEST_DATABASE_URL=postgresql://resume:resume@localhost:5432/resume_test pytest
+```
+
+**The pipeline from the terminal** (no API, no sign-in):
+
+```bash
+python -m scripts.pipeline_demo --resume path/to/resume.pdf --job path/to/job.txt
+```
+
+**The API** needs a Clerk application: set `CLERK_ISSUER` and `ALLOWED_ORIGINS` in `.env` (see `.env.example`). Then either run everything in containers:
+
+```bash
+docker compose up --build          # database, migrations, API on http://127.0.0.1:8000
+```
+
+or run the API on your machine, with reload:
+
+```bash
+docker compose up -d --wait db
+set -a && source .env && set +a
+python -m backend.api.migrate
+uvicorn backend.api.app:create_app --factory --reload --env-file .env
+```
+
+To call it without a frontend, sign in to your Clerk app once, then create a short-lived token for your user (needs a development `CLERK_SECRET_KEY` in `.env`) and paste it into **Authorize** on `/docs`:
+
+```bash
+python -m scripts.dev_token user_...
 ```
 
 ## Privacy
 
-Don't commit real resumes. The test set uses only synthetic and self-owned resumes. Never commit `.env` or API keys.
+Don't commit real resumes. The test set uses only synthetic and self-owned resumes. Never commit `.env` or API keys. The deployed API deletes every run after 12 hours.
