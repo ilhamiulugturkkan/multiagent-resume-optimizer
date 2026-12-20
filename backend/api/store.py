@@ -11,6 +11,8 @@ from sqlalchemy import (
     JSON, Column, DateTime, ForeignKey, Integer, MetaData, String, Table, Text, URL, delete, func,
     insert, make_url, select, update,
 )
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.engine import Engine
 
 Status = Literal["running", "awaiting_confirmation", "done", "failed"]
@@ -33,6 +35,15 @@ run_events = Table(
     Column("seq", Integer, primary_key=True),
     Column("node", String(64), nullable=False),
     Column("message", Text, nullable=False),
+)
+
+
+# Runs started per UTC day. Kept apart from runs: those are deleted after 12h, the count isn't.
+daily_usage = Table(
+    "daily_usage", metadata,
+    Column("key", String(255), primary_key=True),  # "user:<id>" or "all"
+    Column("day", String(10), primary_key=True),  # YYYY-MM-DD, UTC
+    Column("runs", Integer, nullable=False),
 )
 
 
@@ -109,6 +120,35 @@ class RunStore:
     def created_before(self, cutoff: datetime) -> list[str]:
         with self.engine.connect() as c:
             return list(c.execute(select(runs.c.id).where(runs.c.created_at < cutoff)).scalars())
+
+    def take_run_quota(self, owner: str, per_user: int, total: int, day: str | None = None) -> str | None:
+        """Count one run start against the user's and everyone's daily limit.
+        None if allowed; else which limit is full ("user" or "all"), and nothing is counted."""
+        day = day or datetime.now(timezone.utc).date().isoformat()
+        with self.engine.connect() as c, c.begin() as tx:
+            for key, limit, name in ((f"user:{owner}", per_user, "user"), ("all", total, "all")):
+                if not self._take(c, key, day, limit):
+                    tx.rollback()  # the user's count from this call is undone too
+                    return name
+        return None
+
+    @staticmethod
+    def _take(c, key: str, day: str, limit: int) -> bool:
+        """Insert 1, or add 1 only while under the limit: check and count in one statement,
+        so two requests at once can't both take the last run."""
+        if limit <= 0:
+            return False
+        insert_for = {"postgresql": pg_insert, "sqlite": sqlite_insert}[c.dialect.name]
+        stmt = insert_for(daily_usage).values(key=key, day=day, runs=1)
+        stmt = stmt.on_conflict_do_update(index_elements=["key", "day"],
+                                          set_={"runs": daily_usage.c.runs + 1},
+                                          where=daily_usage.c.runs < limit)
+        # RETURNING, not rowcount: psycopg reports -1 rows for INSERT ... ON CONFLICT
+        return c.execute(stmt.returning(daily_usage.c.runs)).first() is not None
+
+    def prune_usage(self, before_day: str) -> None:
+        with self.engine.begin() as c:
+            c.execute(delete(daily_usage).where(daily_usage.c.day < before_day))
 
     def delete(self, run_id: str) -> None:
         with self.engine.begin() as c:
