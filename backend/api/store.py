@@ -9,7 +9,7 @@ from typing import Literal
 
 from sqlalchemy import (
     JSON, Column, DateTime, ForeignKey, Integer, MetaData, String, Table, Text, URL, delete, func,
-    insert, make_url, select, update,
+    insert, make_url, select, text, update,
 )
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -73,6 +73,10 @@ def sqlalchemy_url(url: str) -> URL:
 class RunStore:
     def __init__(self, engine: Engine):
         self.engine = engine
+
+    def ping(self) -> None:
+        with self.engine.connect() as c:
+            c.execute(text("SELECT 1"))
 
     def create(self, owner: str) -> Run:
         run = Run(id=uuid.uuid4().hex, owner=owner, status="running", error=None,  # random id

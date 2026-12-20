@@ -6,6 +6,7 @@ from typing import Callable
 
 from langgraph.types import Command
 
+from backend.api.logs import run_id as log_run_id
 from backend.api.store import Run, RunStore
 from backend.agents.job_analyst import JobPostingInputError
 from backend.graph.pipeline import PipelineContext
@@ -100,6 +101,7 @@ class RunManager:
     def _execute(self, run_id: str, graph_input) -> None:
         # Everything inside the try: an executor swallows exceptions, so one escaping here
         # would leave the run "running" forever with nothing logged.
+        token = log_run_id.set(run_id)  # every log line from this run carries its id
         try:
             # A new client per call: its token ceiling is the budget. Resuming makes no LLM calls.
             context = PipelineContext(llm=self.llm_factory())
@@ -115,5 +117,7 @@ class RunManager:
         except (TextExtractionError, JobPostingInputError) as e:  # the user's input: fixable
             self.store.set_status(run_id, "failed", str(e))
         except Exception:
-            logger.exception("run %s failed", run_id)  # details in logs, never to the client
+            logger.exception("run failed")  # details in logs, never to the client
             self.store.set_status(run_id, "failed", GENERIC_ERROR)
+        finally:
+            log_run_id.reset(token)  # the worker thread runs other runs next

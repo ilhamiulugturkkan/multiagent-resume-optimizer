@@ -1,8 +1,10 @@
 """HTTP API: start a run, follow it, answer its questions, download the result.
 
-Run locally (.env holds the variables in .env.example):
+Run locally (.env holds the variables in .env.example), either all in containers:
+    docker compose up --build
+or the API on this machine, with reload:
     docker compose up -d --wait db
-    alembic upgrade head    # needs DATABASE_URL in the shell
+    python -m backend.api.migrate    # needs DATABASE_URL in the shell
     uvicorn backend.api.app:create_app --factory --reload --env-file .env
 """
 import asyncio
@@ -27,6 +29,7 @@ from starlette.datastructures import UploadFile as StarletteUploadFile
 from backend.agents.job_analyst import JobPostingInputError, validate_job_description
 from backend.api.auth import AuthError, ClerkVerifier
 from backend.api.limits import RateLimiter
+from backend.api.logs import RequestLog, configure_logging
 from backend.api.runs import RunManager
 from backend.api.settings import Settings
 from backend.api.store import Run, RunStore, Status, sqlalchemy_url
@@ -73,6 +76,7 @@ def current_user(request: Request,
         user = request.app.state.verifier.verify(credentials.credentials)
     except AuthError:
         raise HTTPException(401, "Not signed in.", headers={"WWW-Authenticate": "Bearer"})
+    request.state.user = user  # for the access log
     if wait := request.app.state.limiter.retry_after(user):
         raise HTTPException(429, "Too many requests.", headers={"Retry-After": str(wait)})
     return user
@@ -91,11 +95,11 @@ def owned_run(run_id: str, user: str = Depends(current_user),
 
 
 def build_manager(database_url: str):
-    """The production wiring: Postgres for both checkpoints and runs. Returns (manager, close)."""
+    """The production wiring: Postgres for both checkpoints and runs. Returns (manager, close).
+    The tables must exist already: backend.api.migrate creates them."""
     pool = ConnectionPool(database_url, open=True,  # settings PostgresSaver requires
                           kwargs={"autocommit": True, "prepare_threshold": 0, "row_factory": dict_row})
     saver = PostgresSaver(pool, serde=checkpoint_serde())
-    saver.setup()  # LangGraph's own tables; ours come from Alembic
     engine = create_engine(sqlalchemy_url(database_url), pool_pre_ping=True)
     runs = RunManager(build_graph(checkpointer=saver), RunStore(engine), LLMClient)
 
@@ -134,7 +138,9 @@ async def lifespan(app: FastAPI):
 def create_app(settings: Settings | None = None, runs: RunManager | None = None,
                verifier: ClerkVerifier | None = None) -> FastAPI:
     """With no arguments, everything comes from the environment. Tests pass their own."""
-    settings = settings or Settings.from_env()
+    if settings is None:
+        configure_logging()
+        settings = Settings.from_env()
     app = FastAPI(title="Resume optimizer", lifespan=lifespan, max_body_size=MAX_BODY)
     app.state.settings = settings
     app.state.manager = runs
@@ -143,7 +149,25 @@ def create_app(settings: Settings | None = None, runs: RunManager | None = None,
     app.add_middleware(  # only our frontend may call from a browser; no cookies are used
         CORSMiddleware, allow_origins=list(settings.allowed_origins),
         allow_methods=["GET", "POST", "DELETE"],
-        allow_headers=["Authorization", "Content-Type", "Last-Event-ID"])
+        allow_headers=["Authorization", "Content-Type", "Last-Event-ID"],
+        expose_headers=["X-Request-ID"])  # the frontend can show it with an error
+    app.add_middleware(RequestLog)  # added last, so outermost: it sees every response
+
+    @app.get("/health")
+    def health():
+        """Liveness: the process answers. No database, so a database outage doesn't
+        make the platform restart healthy containers."""
+        return {"status": "ok"}
+
+    @app.get("/ready")
+    def ready():
+        """Readiness: the database answers. The load balancer sends traffic only then."""
+        try:
+            app.state.manager.store.ping()
+        except Exception:
+            logger.exception("readiness check failed")
+            raise HTTPException(503, "Not ready.")
+        return {"status": "ok"}
 
     def view(run: Run) -> RunView:
         pending = app.state.manager.pending(run.id) if run.status == "awaiting_confirmation" else None

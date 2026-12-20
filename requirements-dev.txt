@@ -1,0 +1,34 @@
+# Tests, linting and the example scripts. The image installs only requirements.txt.
+-r requirements.txt
+asttokens==3.0.2
+cfgv==3.5.0
+distlib==0.4.4
+executing==2.3.0
+filelock==4.2.4
+identify==2.6.20
+iniconfig==2.3.1
+ipython==9.18.1
+ipython-pygments-lexers==1.1.1
+jedi==0.20.1
+langchain==1.5.0
+langchain-anthropic==1.7.10
+matplotlib-inline==0.2.2
+nodeenv==1.11.0
+openai==3.46.0
+parso==0.8.7
+pexpect==4.9.0
+platformdirs==4.14.0
+pluggy==1.7.0
+pre-commit==4.7.0
+prompt-toolkit==3.0.53
+ptyprocess==0.7.0
+pure-eval==0.2.4
+pygments==2.21.0
+pytest==9.2.0
+python-discovery==1.6.7
+python-dotenv==1.2.4
+ruff==0.17.3
+stack-data==0.6.3
+traitlets==5.16.1
+virtualenv==21.15.1
+wcwidth==0.9.4

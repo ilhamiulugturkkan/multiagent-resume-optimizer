@@ -1,4 +1,4 @@
-import json, logging, os, threading, time
+import logging, os, threading, time
 import anthropic
 from pydantic import BaseModel, ValidationError
 
@@ -62,12 +62,12 @@ class LLMClient:
         tin = usage.input_tokens if usage else 0
         tout = usage.output_tokens if usage else 0
         p_in, p_out = PRICES[tier]
-        log.info(json.dumps({
+        log.info("llm call", extra={  # fields, so CloudWatch can query them
             "agent": agent, "model": model, "ok": ok,
             "input_tokens": tin, "output_tokens": tout,
             "latency_s": round(time.time() - start, 2),
             "cost_usd": round(tin * p_in / 1e6 + tout * p_out / 1e6, 6),
-        }))
+        })
 
 class FakeLLMClient:
     """Same call signature, no network. Tests give it canned objects per agent: one
