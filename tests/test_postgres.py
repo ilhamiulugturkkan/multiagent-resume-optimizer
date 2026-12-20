@@ -12,7 +12,8 @@ from backend.llm.client import FakeLLMClient
 from test_api import Inline
 from test_graph import fake_llm, ok
 from test_migrations import migrate, schema_diff
-from test_runs import CrashAtRewriter, Crash, nodes, NODES, paused_llm, start
+from backend.api.store import daily_usage
+from test_runs import CrashAtRewriter, Crash, check_quotas, nodes, NODES, paused_llm, start
 
 URL = os.environ.get("TEST_DATABASE_URL")
 pytestmark = pytest.mark.skipif(not URL, reason="set TEST_DATABASE_URL to run against Postgres")
@@ -75,3 +76,10 @@ def test_delete_removes_the_checkpoints_from_postgres(server, sample_resume, sam
     run_id = start(runs)
     assert runs.delete(runs.store.get(run_id))
     assert runs.graph.get_state({"configurable": {"thread_id": run_id}}).values == {}
+
+
+def test_quotas_on_postgres(server):
+    runs = server(FakeLLMClient({}))
+    with runs.store.engine.begin() as c:  # a clean slate: counts from earlier test runs persist
+        c.execute(daily_usage.delete())
+    check_quotas(runs.store)

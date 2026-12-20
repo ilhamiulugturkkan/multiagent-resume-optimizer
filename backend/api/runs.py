@@ -7,6 +7,7 @@ from typing import Callable
 from langgraph.types import Command
 
 from backend.api.store import Run, RunStore
+from backend.agents.job_analyst import JobPostingInputError
 from backend.graph.pipeline import PipelineContext
 from backend.graph.progress import describe
 from backend.llm.client import FakeLLMClient, LLMClient
@@ -67,9 +68,11 @@ class RunManager:
 
     def cleanup(self, retention: timedelta, now: datetime | None = None) -> int:
         """Delete runs older than the retention window, with their resumes. Returns how many."""
-        old = self.store.created_before((now or datetime.now(timezone.utc)) - retention)
+        now = now or datetime.now(timezone.utc)
+        old = self.store.created_before(now - retention)
         for run_id in old:
             self._forget(run_id)
+        self.store.prune_usage((now - timedelta(days=2)).date().isoformat())  # past quota days
         return len(old)
 
     def _forget(self, run_id: str) -> None:
@@ -95,9 +98,11 @@ class RunManager:
             logger.info("recovered run %s", run.id)
 
     def _execute(self, run_id: str, graph_input) -> None:
-        # A new client per call: its token ceiling is the budget. Resuming makes no LLM calls.
-        context = PipelineContext(llm=self.llm_factory())
+        # Everything inside the try: an executor swallows exceptions, so one escaping here
+        # would leave the run "running" forever with nothing logged.
         try:
+            # A new client per call: its token ceiling is the budget. Resuming makes no LLM calls.
+            context = PipelineContext(llm=self.llm_factory())
             # subgraphs=True also streams the nodes inside the review subgraph
             for _, chunk in self.graph.stream(graph_input, self._config(run_id), context=context,
                                               stream_mode="updates", subgraphs=True):
@@ -105,12 +110,10 @@ class RunManager:
                     if node in ("__interrupt__", "review"):  # the pause; the subgraph's total
                         continue
                     self.store.add_event(run_id, node, describe(node, update or {}))
-        except TextExtractionError as e:  # the user's file: they can fix it
+            snapshot = self.graph.get_state(self._config(run_id))
+            self.store.set_status(run_id, "awaiting_confirmation" if snapshot.interrupts else "done")
+        except (TextExtractionError, JobPostingInputError) as e:  # the user's input: fixable
             self.store.set_status(run_id, "failed", str(e))
-            return
         except Exception:
             logger.exception("run %s failed", run_id)  # details in logs, never to the client
             self.store.set_status(run_id, "failed", GENERIC_ERROR)
-            return
-        snapshot = self.graph.get_state(self._config(run_id))
-        self.store.set_status(run_id, "awaiting_confirmation" if snapshot.interrupts else "done")

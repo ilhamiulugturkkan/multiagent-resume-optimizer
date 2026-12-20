@@ -5,9 +5,11 @@ anthropic==2.6.0
 anyio==4.16.0
 asttokens==3.0.2
 certifi==2026.10.23
+cffi==2.1.1
 cfgv==3.5.0
 charset-normalizer==3.5.2
 click==8.5.1
+cryptography==51.0.1
 distlib==0.4.4
 distro==1.9.0
 docstring-parser==0.18.0
@@ -65,9 +67,11 @@ psycopg-pool==3.3.4
 psycopg==3.3.10
 ptyprocess==0.7.0
 pure-eval==0.2.4
+pycparser==3.12
 pydantic==2.14.3
 pydantic-core==2.50.4
 pygments==2.21.0
+pyjwt==2.15.1
 pymupdf==2.2
 pymupdf-layout==2.2
 pymupdf4llm==2.2

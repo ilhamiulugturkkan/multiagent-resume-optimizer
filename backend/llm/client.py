@@ -11,6 +11,8 @@ MODELS = {
 }
 # USD per million tokens (input, output)
 PRICES = {"fast": (0.1, 0.5), "strong": (2.0, 10.0), "judge": (4.0, 20.0)}
+# Per attempt: a stuck connection can't hold a worker forever. Long enough for a full reply.
+TIMEOUT = anthropic.Timeout(300.0, connect=10.0)  # the SDK's own type, whatever HTTP library it uses
 
 
 class BudgetExceeded(Exception):
@@ -19,7 +21,7 @@ class BudgetExceeded(Exception):
 
 class LLMClient:
     def __init__(self, token_ceiling: int = 200_000):
-        self._api = anthropic.Anthropic(max_retries=3)
+        self._api = anthropic.Anthropic(max_retries=3, timeout=TIMEOUT)
         self.token_ceiling = token_ceiling
         self.tokens_used = 0
         self.tokens_by_agent: dict[str, int] = {}

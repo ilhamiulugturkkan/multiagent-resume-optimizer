@@ -2,8 +2,10 @@
 import io
 import json
 import threading
+from dataclasses import replace
 from concurrent.futures import ThreadPoolExecutor
 
+import pymupdf
 import pytest
 from docx import Document
 from fastapi.testclient import TestClient
@@ -14,10 +16,19 @@ from backend.api import app as api
 from backend.api.app import create_app
 from backend.api.runs import GENERIC_ERROR, RunManager
 from backend.graph.pipeline import build_graph, checkpoint_serde
+from backend.api.settings import Settings
 from backend.llm.client import FakeLLMClient
+from test_auth import ISSUER, ORIGIN, bearer, verifier
 from test_graph import JOB_TEXT, _pdf, bad, fake_llm, ok, rev
 
-ALICE, BOB = {"X-User-Id": "alice"}, {"X-User-Id": "bob"}
+ALICE, BOB = bearer("user_alice"), bearer("user_bob")
+
+
+def settings(**changes) -> Settings:
+    """Limits high enough to stay out of the way unless a test lowers one."""
+    return replace(Settings(database_url="unused", clerk_issuer=ISSUER, allowed_origins=(ORIGIN,),
+                            runs_per_user_per_day=100, runs_per_day=1000,
+                            requests_per_minute=10_000), **changes)
 
 
 class Inline:
@@ -45,9 +56,10 @@ class Deferred:
 
 @pytest.fixture
 def client_for(store):
-    def make(llm, executor=None):
+    def make(llm, executor=None, **limits):
         graph = build_graph(checkpointer=InMemorySaver(serde=checkpoint_serde()))
-        return TestClient(create_app(RunManager(graph, store, lambda: llm, executor or Inline())))
+        runs = RunManager(graph, store, lambda: llm, executor or Inline())
+        return TestClient(create_app(settings(**limits), runs, verifier()))
     return make
 
 
@@ -137,11 +149,24 @@ def test_another_users_run_looks_missing(paused_client):
     assert client.get("/runs/nope", headers=ALICE).status_code == 404
 
 
-def test_bad_file_fails_with_a_message_the_user_can_act_on(sample_resume, sample_job, client_for):
+def test_a_pdf_the_parser_refuses_fails_with_a_message_the_user_can_act_on(
+        sample_resume, sample_job, client_for):
+    doc = pymupdf.open()
+    for _ in range(6):  # one page over the limit: only opening the PDF finds that out
+        doc.new_page()
     client = client_for(fake_llm(sample_resume, sample_job))
-    body = client.get(f"/runs/{start(client, pdf=b'not a pdf').json()['run_id']}",
+    body = client.get(f"/runs/{start(client, pdf=doc.tobytes()).json()['run_id']}",
                       headers=ALICE).json()
-    assert body["status"] == "failed" and body["error"] != GENERIC_ERROR
+    assert body["status"] == "failed" and body["error"] == "PDF has 6 pages; the limit is 5."
+
+
+def test_a_run_that_cannot_build_its_llm_client_fails_instead_of_hanging(store):
+    def broken():
+        raise TypeError("bad client settings")
+    graph = build_graph(checkpointer=InMemorySaver(serde=checkpoint_serde()))
+    with ThreadPoolExecutor(1) as executor:  # a real one: it swallows what escapes the job
+        run = RunManager(graph, store, broken, executor).start("alice", _pdf("x"), JOB_TEXT)
+    assert store.get(run.id).status == "failed" and store.get(run.id).error == GENERIC_ERROR
 
 
 def test_internal_errors_are_not_shown_to_the_user(client_for):
@@ -231,3 +256,85 @@ def test_a_running_run_cannot_be_deleted(sample_resume, sample_job, client_for):
     assert client.delete(f"/runs/{run_id}", headers=ALICE).status_code == 409
     executor.drain()
     assert client.delete(f"/runs/{run_id}", headers=ALICE).status_code == 204
+
+
+# ---- security: auth, input checks, quotas, rate limit, CORS ----
+def test_a_bad_token_is_refused_with_a_bearer_challenge(sample_resume, sample_job, client_for):
+    client = client_for(fake_llm(sample_resume, sample_job))
+    r = client.get("/runs/" + "0" * 32, headers={"Authorization": "Bearer not-a-jwt"})
+    assert r.status_code == 401 and r.headers["www-authenticate"] == "Bearer"
+
+
+def test_an_anonymous_upload_is_refused(sample_resume, sample_job, client_for):
+    client = client_for(fake_llm(sample_resume, sample_job))
+    assert start(client, pdf=b"%PDF-" + b"0" * 4_000_000, headers={}).status_code == 401
+
+
+@pytest.mark.parametrize("pdf, status", [
+    (b"GIF89a not a pdf", 415),  # checked by its bytes, whatever the filename says
+    (b"%PDF-" + b"0" * (5 * 2**20), 413),  # over the 5 MB file limit
+    (b"%PDF-" + b"0" * (6 * 2**20), 413),  # over the whole-request limit: stopped while reading
+])
+def test_uploads_are_checked_before_a_run_starts(sample_resume, sample_job, client_for, pdf, status):
+    client = client_for(fake_llm(sample_resume, sample_job), runs_per_user_per_day=1)
+    assert start(client, pdf=pdf).status_code == status
+    assert start(client).status_code == 202  # the refused upload didn't use up today's run
+
+
+@pytest.mark.parametrize("job", ["too short", "word " * 7000])
+def test_job_descriptions_are_checked_before_a_run_starts(sample_resume, sample_job, client_for, job):
+    client = client_for(fake_llm(sample_resume, sample_job))
+    files = {"resume": ("r.pdf", _pdf("Test User"), "application/pdf")}
+    r = client.post("/runs", files=files, data={"job_description": job}, headers=ALICE)
+    assert r.status_code == 422 and "Job description is too" in r.json()["detail"]
+
+
+def test_missing_form_fields_are_refused(sample_resume, sample_job, client_for):
+    client = client_for(fake_llm(sample_resume, sample_job))
+    r = client.post("/runs", data={"job_description": JOB_TEXT}, headers=ALICE)
+    assert r.status_code == 422
+
+
+def test_each_user_has_a_daily_run_limit(sample_resume, sample_job, client_for):
+    client = client_for(fake_llm(sample_resume, sample_job, critic=[ok("rw0")] * 3),
+                        runs_per_user_per_day=2)
+    assert [start(client).status_code for _ in range(3)] == [202, 202, 429]
+    assert "used your 2 runs" in start(client).json()["detail"]
+    assert start(client, headers=BOB).status_code == 202  # per user
+
+
+def test_all_users_together_have_a_daily_run_limit(sample_resume, sample_job, client_for):
+    client = client_for(fake_llm(sample_resume, sample_job, critic=[ok("rw0")] * 2), runs_per_day=2)
+    assert start(client).status_code == 202 and start(client, headers=BOB).status_code == 202
+    r = start(client, headers=bearer("user_carol"))
+    assert r.status_code == 429 and "service has reached its daily limit" in r.json()["detail"]
+
+
+def test_requests_are_rate_limited_per_user(sample_resume, sample_job, client_for):
+    client = client_for(fake_llm(sample_resume, sample_job), requests_per_minute=2)
+    url = "/runs/" + "0" * 32
+    assert [client.get(url, headers=ALICE).status_code for _ in range(3)] == [404, 404, 429]
+    assert int(client.get(url, headers=ALICE).headers["retry-after"]) > 0
+    assert client.get(url, headers=BOB).status_code == 404
+
+
+def test_malformed_run_ids_are_not_found(paused_client):
+    client, _ = paused_client
+    assert client.get("/runs/' OR 1=1 --", headers=ALICE).status_code == 404
+
+
+def test_other_requests_have_a_small_body_limit(paused_client):
+    client, run_id = paused_client
+    big = {"decisions": {f"rw{i}": True for i in range(10_000)}}  # well over 64 KB
+    r = client.post(f"/runs/{run_id}/decisions", json=big, headers=ALICE)
+    assert r.status_code == 413
+
+
+def test_only_our_frontend_may_call_from_a_browser(sample_resume, sample_job, client_for):
+    client = client_for(fake_llm(sample_resume, sample_job))
+    preflight = {"Access-Control-Request-Method": "POST",
+                 "Access-Control-Request-Headers": "authorization"}
+    ok_ = client.options("/runs", headers={"Origin": ORIGIN, **preflight})
+    assert ok_.headers["access-control-allow-origin"] == ORIGIN
+    evil = client.options("/runs", headers={"Origin": "https://evil.example", **preflight})
+    assert "access-control-allow-origin" not in evil.headers

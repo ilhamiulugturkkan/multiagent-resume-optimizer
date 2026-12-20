@@ -32,4 +32,4 @@ def test_migrations_match_the_code_and_downgrade(tmp_path):
     assert schema_diff(url) == []
     migrate(url, "base")
     tables = {d[1].name for d in schema_diff(url) if d[0] == "add_table"}
-    assert tables == {"runs", "run_events"}  # both gone again
+    assert tables == {"runs", "run_events", "daily_usage"}  # all gone again

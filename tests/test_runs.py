@@ -98,3 +98,25 @@ def test_cleanup_deletes_expired_runs_with_their_checkpoints(server, sample_resu
     assert runs.cleanup(timedelta(hours=12), now=later) == 1
     assert runs.store.get(run_id) is None and runs.store.events_from(run_id, 0) == []
     assert runs.graph.get_state({"configurable": {"thread_id": run_id}}).values == {}
+
+
+# ---- daily quotas ----
+def check_quotas(store):
+    take = lambda who, per_user=2, total=3: store.take_run_quota(who, per_user, total, day="2026-12-20")  # noqa: E731
+    assert [take("alice"), take("alice"), take("alice")] == [None, None, "user"]
+    assert take("bob") is None
+    assert take("carol") == "all"  # 3 runs today in total
+    assert take("carol", total=4) is None  # carol's refused try wasn't counted: this is her first
+    assert take("carol", per_user=1, total=10) == "user"
+    assert store.take_run_quota("alice", 2, 3, day="2026-12-21") is None  # a new day
+    assert store.take_run_quota("dave", 0, 10, day="2026-12-20") == "user"  # limit 0: none
+
+
+def test_quotas_count_per_user_and_in_total(store):
+    check_quotas(store)
+
+
+def test_cleanup_prunes_old_quota_days(store):
+    store.take_run_quota("alice", 1, 10, day="2026-12-01")
+    store.prune_usage("2026-12-18")
+    assert store.take_run_quota("alice", 1, 10, day="2026-12-01") is None  # the count was gone

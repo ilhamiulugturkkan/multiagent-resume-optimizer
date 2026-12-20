@@ -1,37 +1,56 @@
 """HTTP API: start a run, follow it, answer its questions, download the result.
 
-Run locally (.env holds ANTHROPIC_API_KEY and DATABASE_URL, see .env.example):
+Run locally (.env holds the variables in .env.example):
     docker compose up -d --wait db
     alembic upgrade head    # needs DATABASE_URL in the shell
-    uvicorn backend.api.app:app --reload --env-file .env
+    uvicorn backend.api.app:create_app --factory --reload --env-file .env
 """
 import asyncio
 import logging
-import os
+import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import timedelta
 
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, Response, UploadFile
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from langgraph.checkpoint.postgres import PostgresSaver
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, StrictBool
 from sqlalchemy import create_engine
+from starlette.datastructures import UploadFile as StarletteUploadFile
 
+from backend.agents.job_analyst import JobPostingInputError, validate_job_description
+from backend.api.auth import AuthError, ClerkVerifier
+from backend.api.limits import RateLimiter
 from backend.api.runs import RunManager
+from backend.api.settings import Settings
 from backend.api.store import Run, RunStore, Status, sqlalchemy_url
 from backend.assembly.docx_render import render_docx
 from backend.graph.pipeline import build_graph, checkpoint_serde
 from backend.llm.client import LLMClient
+from backend.text_extraction import MAX_FILE_BYTES
 
 logger = logging.getLogger(__name__)
 
 DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 EVENT_CHECK_SECONDS = 0.5  # how often an open stream looks for new events
 CLEANUP_EVERY_SECONDS = 3600
+MAX_BODY = 64 * 1024  # any request, unless its route allows more
+MAX_UPLOAD_BODY = MAX_FILE_BYTES + 512 * 1024  # the PDF plus the job text and form overhead
+RUN_ID = re.compile(r"[0-9a-f]{32}")
+
+bearer = HTTPBearer(auto_error=False)  # also adds the "Authorize" button to /docs
+
+# POST /runs reads its form by hand (after auth), so its fields are described for /docs here.
+UPLOAD_FORM = {"requestBody": {"required": True, "content": {"multipart/form-data": {"schema": {
+    "type": "object", "required": ["resume", "job_description"],
+    "properties": {"resume": {"type": "string", "format": "binary"},
+                   "job_description": {"type": "string"}}}}}}}
 
 
 class RunView(BaseModel):
@@ -45,11 +64,18 @@ class Decisions(BaseModel):
     decisions: dict[str, StrictBool]  # strict: "yes" or 1 is refused, not read as True
 
 
-def current_user(x_user_id: str | None = Header(default=None)) -> str:
-    """Stand-in until Clerk: trusts a header, so local use only."""
-    if not x_user_id:
-        raise HTTPException(401, "Not signed in.")
-    return x_user_id
+def current_user(request: Request,
+                 credentials: HTTPAuthorizationCredentials | None = Depends(bearer)) -> str:
+    """The Clerk user id from the Bearer token, after the per-user rate limit."""
+    if credentials is None:
+        raise HTTPException(401, "Not signed in.", headers={"WWW-Authenticate": "Bearer"})
+    try:
+        user = request.app.state.verifier.verify(credentials.credentials)
+    except AuthError:
+        raise HTTPException(401, "Not signed in.", headers={"WWW-Authenticate": "Bearer"})
+    if wait := request.app.state.limiter.retry_after(user):
+        raise HTTPException(429, "Too many requests.", headers={"Retry-After": str(wait)})
+    return user
 
 
 def manager(request: Request) -> RunManager:
@@ -58,7 +84,7 @@ def manager(request: Request) -> RunManager:
 
 def owned_run(run_id: str, user: str = Depends(current_user),
               runs: RunManager = Depends(manager)) -> Run:
-    run = runs.get(run_id, user)
+    run = runs.get(run_id, user) if RUN_ID.fullmatch(run_id) else None  # malformed: no DB call
     if run is None:
         raise HTTPException(404, "Run not found.")
     return run
@@ -95,23 +121,29 @@ async def cleanup_forever(runs: RunManager, retention: timedelta) -> None:
 async def lifespan(app: FastAPI):
     close = None
     if app.state.manager is None:
-        url = os.environ.get("DATABASE_URL")
-        if not url:
-            raise RuntimeError("Set DATABASE_URL, e.g. postgresql://resume:resume@localhost:5432/resume")
-        app.state.manager, close = await run_in_threadpool(build_manager, url)
+        app.state.manager, close = await run_in_threadpool(build_manager,
+                                                           app.state.settings.database_url)
     await run_in_threadpool(app.state.manager.recover)
-    retention = timedelta(hours=float(os.environ.get("RETENTION_HOURS", "12")))
-    cleanup = asyncio.create_task(cleanup_forever(app.state.manager, retention))
+    cleanup = asyncio.create_task(cleanup_forever(app.state.manager, app.state.settings.retention))
     yield
     cleanup.cancel()
     if close:
         await run_in_threadpool(close)
 
 
-def create_app(runs: RunManager | None = None) -> FastAPI:
-    """Pass a manager to skip the Postgres wiring (tests)."""
-    app = FastAPI(title="Resume optimizer", lifespan=lifespan)
+def create_app(settings: Settings | None = None, runs: RunManager | None = None,
+               verifier: ClerkVerifier | None = None) -> FastAPI:
+    """With no arguments, everything comes from the environment. Tests pass their own."""
+    settings = settings or Settings.from_env()
+    app = FastAPI(title="Resume optimizer", lifespan=lifespan, max_body_size=MAX_BODY)
+    app.state.settings = settings
     app.state.manager = runs
+    app.state.verifier = verifier or ClerkVerifier(settings.clerk_issuer, settings.allowed_origins)
+    app.state.limiter = RateLimiter(settings.requests_per_minute)
+    app.add_middleware(  # only our frontend may call from a browser; no cookies are used
+        CORSMiddleware, allow_origins=list(settings.allowed_origins),
+        allow_methods=["GET", "POST", "DELETE"],
+        allow_headers=["Authorization", "Content-Type", "Last-Event-ID"])
 
     def view(run: Run) -> RunView:
         pending = app.state.manager.pending(run.id) if run.status == "awaiting_confirmation" else None
@@ -121,10 +153,35 @@ def create_app(runs: RunManager | None = None) -> FastAPI:
         run = app.state.manager.store.get(run_id)
         return view(run) if run else None
 
-    @app.post("/runs", status_code=202, response_model=RunView)
-    def start_run(resume: UploadFile = File(...), job_description: str = Form(...),
-                  user: str = Depends(current_user), runs: RunManager = Depends(manager)):
-        return view(runs.start(user, resume.file.read(), job_description))
+    @app.post("/runs", status_code=202, response_model=RunView, max_body_size=MAX_UPLOAD_BODY,
+              openapi_extra=UPLOAD_FORM)
+    async def start_run(request: Request, user: str = Depends(current_user),
+                        runs: RunManager = Depends(manager)):
+        # The body is read here, after the token passed: anonymous uploads are refused unread.
+        async with request.form(max_files=1, max_fields=1) as form:
+            resume, job_description = form.get("resume"), form.get("job_description")
+            if not isinstance(resume, StarletteUploadFile) or not isinstance(job_description, str):
+                raise HTTPException(422, "Send the resume file and the job description.")
+            pdf = await resume.read(MAX_FILE_BYTES + 1)
+        return await run_in_threadpool(admit, user, pdf, job_description, runs)
+
+    def admit(user: str, pdf: bytes, job_description: str, runs: RunManager) -> RunView:
+        # Checks that cost nothing come first; a rejected request never uses up a run.
+        if len(pdf) > MAX_FILE_BYTES:
+            raise HTTPException(413, f"The resume must be at most {MAX_FILE_BYTES // 2**20} MB.")
+        if not pdf.startswith(b"%PDF-"):  # the bytes, not the filename or the claimed type
+            raise HTTPException(415, "The resume must be a PDF.")
+        try:
+            job_description = validate_job_description(job_description)
+        except JobPostingInputError as e:
+            raise HTTPException(422, str(e))
+        full = runs.store.take_run_quota(user, settings.runs_per_user_per_day, settings.runs_per_day)
+        if full == "user":
+            raise HTTPException(429, f"You've used your {settings.runs_per_user_per_day} runs "
+                                     "for today. Try again tomorrow (UTC).")
+        if full == "all":
+            raise HTTPException(429, "The service has reached its daily limit. Try again tomorrow.")
+        return view(runs.start(user, pdf, job_description))
 
     @app.get("/runs/{run_id}", response_model=RunView)
     def get_run(run: Run = Depends(owned_run)):
@@ -134,7 +191,8 @@ def create_app(runs: RunManager | None = None) -> FastAPI:
     async def events(run: Run = Depends(owned_run), runs: RunManager = Depends(manager),
                      last_event_id: str | None = Header(default=None)) -> AsyncIterator[ServerSentEvent]:
         """Progress events as they happen, then one status event, then the stream closes.
-        A reconnecting browser sends Last-Event-ID and gets only what it missed."""
+        A reconnecting browser sends Last-Event-ID and gets only what it missed.
+        The token is checked when the stream opens; a reconnect sends a fresh one."""
         sent = int(last_event_id) + 1 if last_event_id and last_event_id.isdigit() else 0
         while True:
             # the status before the events: a run's last events are saved before its status changes
@@ -175,6 +233,3 @@ def create_app(runs: RunManager | None = None) -> FastAPI:
             raise HTTPException(409, "The run is still running; delete it when it finishes.")
 
     return app
-
-
-app = create_app()
