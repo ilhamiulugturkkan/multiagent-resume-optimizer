@@ -1,5 +1,8 @@
 """The HTTP API, with the graph on FakeLLMClient and runs executed inline."""
 import io
+import json
+import threading
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from docx import Document
@@ -7,6 +10,7 @@ from fastapi.testclient import TestClient
 from langgraph.checkpoint.memory import InMemorySaver
 
 from backend.agents.critic import MAX_PASSES
+from backend.api import app as api
 from backend.api.app import create_app
 from backend.api.runs import GENERIC_ERROR, RunManager
 from backend.graph.pipeline import build_graph, checkpoint_serde
@@ -139,3 +143,66 @@ def test_internal_errors_are_not_shown_to_the_user():
     body = client.get(f"/runs/{start(client).json()['run_id']}", headers=ALICE).json()
     assert body == {"run_id": body["run_id"], "status": "failed", "pending": None,
                     "error": GENERIC_ERROR}
+
+
+# ---- progress stream (SSE) ----
+def stream(client, run_id, headers=ALICE):
+    """Reads the event stream to its end: [(event, id, data)]. ':' lines are keep-alive pings."""
+    with client.stream("GET", f"/runs/{run_id}/events", headers=headers) as r:
+        assert r.status_code == 200 and r.headers["content-type"].startswith("text/event-stream")
+        text = "".join(r.iter_text())
+    events = []
+    for block in text.strip().split("\n\n"):
+        fields = dict(line.split(": ", 1) for line in block.splitlines() if not line.startswith(":"))
+        if fields:
+            events.append((fields["event"], fields.get("id"), json.loads(fields["data"])))
+    return events
+
+
+def test_stream_replays_progress_then_ends_with_the_status(sample_resume, sample_job):
+    client = client_for(fake_llm(sample_resume, sample_job, critic=[ok("rw0")]))
+    run_id = start(client).json()["run_id"]
+    *progress, (kind, _, status) = stream(client, run_id)
+    assert [e[0] for e in progress] == ["progress"] * len(progress)
+    assert [e[1] for e in progress] == [str(i) for i in range(len(progress))]
+    nodes = [e[2]["node"] for e in progress]
+    assert set(nodes[:2]) == {"parser", "job_analyst"}  # parallel: either order
+    assert nodes[2:] == ["gap_analyzer", "rewriter", "critic", "finalize", "confirm", "assemble"]
+    assert progress[-1][2]["message"].startswith("final resume reordered")
+    assert kind == "status" and status["status"] == "done"
+
+
+def test_stream_stops_at_the_pause_and_resumes_after_the_answer(paused_client):
+    client, run_id = paused_client
+    events = stream(client, run_id)
+    assert events[-1][0] == "status" and events[-1][2]["status"] == "awaiting_confirmation"
+    assert [p["rewrite_id"] for p in events[-1][2]["pending"]] == ["rw0"]
+    last_id = events[-2][1]
+    client.post(f"/runs/{run_id}/decisions", json={"decisions": {"rw0": True}}, headers=ALICE)
+    # what a reconnecting browser does: only the events after the last one it saw
+    rest = stream(client, run_id, headers={**ALICE, "Last-Event-ID": last_id})
+    assert [e[2].get("node") for e in rest[:-1]] == ["confirm", "assemble"]
+    assert rest[0][1] == str(int(last_id) + 1) and rest[-1][2]["status"] == "done"
+
+
+def test_stream_waits_for_a_run_still_executing(sample_resume, sample_job, monkeypatch):
+    monkeypatch.setattr(api, "EVENT_CHECK_SECONDS", 0.01)
+    gate = threading.Event()
+
+    class SlowLLM(FakeLLMClient):
+        def call(self, agent_name, *args, **kwargs):
+            gate.wait(5)  # the run stalls until the stream is open
+            return super().call(agent_name, *args, **kwargs)
+
+    llm = fake_llm(sample_resume, sample_job, critic=[ok("rw0")], cls=SlowLLM)
+    with ThreadPoolExecutor(max_workers=1) as pool:  # a real background thread
+        client = client_for(llm, pool)
+        run_id = start(client).json()["run_id"]
+        threading.Timer(0.2, gate.set).start()
+        events = stream(client, run_id)
+    assert len(events) == 9 and events[-1][2]["status"] == "done"
+
+
+def test_another_users_stream_looks_missing(paused_client):
+    client, run_id = paused_client
+    assert client.get(f"/runs/{run_id}/events", headers=BOB).status_code == 404

@@ -3,12 +3,13 @@ import logging
 import threading
 import uuid
 from concurrent.futures import Executor, ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Callable, Literal
 
 from langgraph.types import Command
 
 from backend.graph.pipeline import PipelineContext
+from backend.graph.progress import describe
 from backend.llm.client import FakeLLMClient, LLMClient
 from backend.schemas import AssembledResume
 from backend.text_extraction import TextExtractionError
@@ -25,6 +26,7 @@ class Run:
     owner: str
     status: Status = "running"
     error: str | None = None
+    events: list[dict] = field(default_factory=list)  # progress, appended while it executes
 
 
 class RunManager:
@@ -76,7 +78,13 @@ class RunManager:
         # A new client per call: its token ceiling is the budget. Resuming makes no LLM calls.
         context = PipelineContext(llm=self.llm_factory())
         try:
-            self.graph.invoke(graph_input, self._config(run.id), context=context)
+            # subgraphs=True also streams the nodes inside the review subgraph
+            for _, chunk in self.graph.stream(graph_input, self._config(run.id), context=context,
+                                              stream_mode="updates", subgraphs=True):
+                for node, update in chunk.items():
+                    if node in ("__interrupt__", "review"):  # the pause; the subgraph's total
+                        continue
+                    run.events.append({"node": node, "message": describe(node, update or {})})
         except TextExtractionError as e:  # the user's file: they can fix it
             run.status, run.error = "failed", str(e)
             return

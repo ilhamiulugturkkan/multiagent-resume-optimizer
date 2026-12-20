@@ -2,7 +2,11 @@
 
 Run locally: uvicorn backend.api.app:app --reload
 """
+import asyncio
+from collections.abc import AsyncIterator
+
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, Response, UploadFile
+from fastapi.sse import EventSourceResponse, ServerSentEvent
 from langgraph.checkpoint.memory import InMemorySaver
 from pydantic import BaseModel, StrictBool
 
@@ -12,6 +16,7 @@ from backend.graph.pipeline import build_graph, checkpoint_serde
 from backend.llm.client import LLMClient
 
 DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+EVENT_CHECK_SECONDS = 0.5  # how often an open stream looks for new events
 
 
 class RunView(BaseModel):
@@ -60,6 +65,24 @@ def create_app(runs: RunManager | None = None) -> FastAPI:
     @app.get("/runs/{run_id}", response_model=RunView)
     def get_run(run=Depends(owned_run)):
         return view(run)
+
+    @app.get("/runs/{run_id}/events", response_class=EventSourceResponse)
+    async def events(run=Depends(owned_run),
+                     last_event_id: str | None = Header(default=None)) -> AsyncIterator[ServerSentEvent]:
+        """Progress events as they happen, then one status event, then the stream closes.
+        A reconnecting browser sends Last-Event-ID and gets only what it missed."""
+        sent = int(last_event_id) + 1 if last_event_id and last_event_id.isdigit() else 0
+        while True:
+            status = run.status  # read before the events: the last events land before it changes
+            while sent < len(run.events):
+                yield ServerSentEvent(data=run.events[sent], event="progress", id=str(sent))
+                sent += 1
+            if status != "running":
+                final = view(run)
+                if final.status == status:  # else an answer resumed it meanwhile: keep streaming
+                    yield ServerSentEvent(data=final.model_dump(), event="status")
+                    return
+            await asyncio.sleep(EVENT_CHECK_SECONDS)
 
     @app.post("/runs/{run_id}/decisions", status_code=202, response_model=RunView)
     def decide(body: Decisions, run=Depends(owned_run), runs: RunManager = Depends(manager)):
