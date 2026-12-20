@@ -1,6 +1,5 @@
 """Tests for backend.llm.client. The Anthropic SDK is replaced with a stub, so no
 network call and no API key are needed."""
-import json
 import logging
 from types import SimpleNamespace
 
@@ -74,9 +73,16 @@ def test_returns_parsed_output(make_client):
     assert _call(c) == Answer(value=42)
 
 
-def test_client_is_built_with_retries(make_client):
+def test_client_is_built_with_retries_and_a_timeout(make_client):
     c = make_client()
-    assert c._api.init_kwargs == {"max_retries": 3}
+    assert c._api.init_kwargs == {"max_retries": 3, "timeout": client_module.TIMEOUT}
+    assert client_module.TIMEOUT.read == 300 and client_module.TIMEOUT.connect == 10  # a hung call can't hold a worker
+
+
+def test_the_real_sdk_accepts_the_client_settings(monkeypatch):
+    # The stub takes any argument; only the real SDK rejects a wrong type
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    assert LLMClient()._api.timeout == client_module.TIMEOUT
 
 
 def test_request_fields(make_client):
@@ -204,7 +210,7 @@ def test_successful_retry_counts_only_the_good_reply(make_client):
 
 # ---- logging ----
 def _records(caplog):
-    return [json.loads(r.getMessage()) for r in caplog.records if r.name == "llm"]
+    return [vars(r) for r in caplog.records if r.name == "llm"]  # the extra={...} fields
 
 
 def test_success_log_has_tokens_and_cost(make_client, caplog):

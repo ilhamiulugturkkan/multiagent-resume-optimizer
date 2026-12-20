@@ -1,0 +1,7 @@
+# Allow-list: only what the image needs. .env, data/ and .git can never slip in.
+*
+!requirements.txt
+!alembic.ini
+!backend/
+**/__pycache__
+**/*.pyc

@@ -6,7 +6,6 @@ The model drafts rewrites; code decides what happens to each one:
   that its sources do not contain.
 - accepted: everything else.
 """
-import json
 import logging
 import re
 
@@ -276,7 +275,7 @@ def sort_draft(draft: RewriteDraft, resume: Resume, job: JobPosting,
             problems.append(f"rewrites {sorted(replaced_ids(d) & replaced)} again")
         if problems:
             dropped.append(f"draft {i}: " + "; ".join(problems))
-            log.warning(json.dumps({"agent": "rewriter", "dropped": i, "problems": problems}))
+            log.warning("rewrite dropped", extra={"agent": "rewriter", "dropped": i, "problems": problems})
             continue
         replaced |= replaced_ids(d)
 

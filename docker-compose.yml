@@ -1,0 +1,61 @@
+# Local development only. Production uses AWS (RDS, ECS).
+#   docker compose up -d --wait db    just the database, for the API on this machine
+#   docker compose up --build         database, migrations and the API in containers
+x-db-url: &db-url postgresql://resume:resume@db:5432/resume
+
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: resume
+      POSTGRES_PASSWORD: resume  # local only; real secrets never live in this file
+      POSTGRES_DB: resume
+    ports:
+      - "127.0.0.1:5432:5432"  # reachable from this machine only
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U resume"]
+      interval: 2s
+      retries: 15
+
+  migrate:  # runs once, then exits; the API starts only if it succeeded
+    build: .
+    command: ["python", "-m", "backend.api.migrate"]
+    environment:
+      DATABASE_URL: *db-url
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    build: .
+    # Named variables only, from .env: CLERK_SECRET_KEY stays out of the container
+    environment:
+      DATABASE_URL: *db-url
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:?set it in .env}
+      CLERK_ISSUER: ${CLERK_ISSUER:?set it in .env}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:?set it in .env}
+      RETENTION_HOURS: ${RETENTION_HOURS:-12}
+      RUNS_PER_USER_PER_DAY: ${RUNS_PER_USER_PER_DAY:-3}
+      RUNS_PER_DAY: ${RUNS_PER_DAY:-30}
+      REQUESTS_PER_MINUTE: ${REQUESTS_PER_MINUTE:-120}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    # Least privilege: no writable filesystem but /tmp, no Linux capabilities, no setuid
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:  # the slim image has no curl
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+volumes:
+  pgdata:

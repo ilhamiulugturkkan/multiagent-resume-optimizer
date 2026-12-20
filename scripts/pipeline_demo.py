@@ -26,6 +26,7 @@ from backend.agents.gap_analyzer import analyze_gaps
 from backend.agents.rewriter import _bullet_texts
 from backend.assembly.docx_render import render_docx
 from backend.graph.pipeline import PipelineContext, assemble_node, build_graph, checkpoint_serde
+from backend.graph.progress import describe
 from backend.llm.client import MODELS, LLMClient
 from backend.schemas.assembled_resume import AssembledResume
 from backend.schemas.critique_report import CritiqueReport
@@ -43,39 +44,6 @@ CACHE_VERSION = 3  # 2: graph run with critic loop and confirmation; 3: assemble
 
 
 # ---- running ----
-def summary(node: str, u: dict) -> str:
-    """One line per streamed update: what the node just returned."""
-    if node == "parser":
-        return f"{len(_bullet_texts(u['resume']))} bullets and lines"
-    if node == "job_analyst":
-        j = u["job"]
-        return f"{len(j.must_have_skills) + len(j.nice_to_have_skills)} requirements ({j.title})"
-    if node == "gap_analyzer":
-        g = u["gap"]
-        return (f"score {g.match_score}, {len(g.matched_bullet_points)} matched / "
-                f"{len(g.weak_bullet_points)} weak bullets, {len(g.missing_requirement_ids)} missing")
-    if node == "rewriter":
-        r = u["rewrites"]
-        return (f"{len(r.rewritten_bullets)} accepted, {len(r.needs_confirmation)} pending, "
-                f"{len(u['dropped'])} dropped")
-    if node == "critic":
-        rep = u["reports"][0]
-        return f"pass {u['passes']}: {len(rep.flagged)} flagged, {len(rep.unjudged_ids)} unjudged"
-    if node == "revise":
-        return f"revised {u['to_review'] or 'none'}, withdrawn {u['withdrawn'] or 'none'}"
-    if node == "finalize":
-        r = u["rewrites"]
-        return f"{len(r.rewritten_bullets)} accepted, {len(r.needs_confirmation)} need your confirmation"
-    if node == "confirm":
-        d = u.get("decisions", {})
-        return (f"approved {[i for i, y in d.items() if y] or 'none'}, "
-                f"rejected {[i for i, y in d.items() if not y] or 'none'}") if d else "nothing to confirm"
-    if node == "assemble":
-        order = [s for s in u["assembled"].sections if s in ("education", "experience")]
-        return f"final resume reordered; {order[0]} before {order[1]}"
-    return ""
-
-
 def ask_in_terminal(question: dict) -> dict[str, bool]:
     """The 'frontend': show each pending rewrite, read y/n."""
     print("\n=== The run is paused: these rewrites need your confirmation ===")
@@ -115,7 +83,7 @@ def run(resume_pdf: Path, job_txt: Path, llm: LLMClient, ask=ask_in_terminal) ->
                 if node == "review":  # the subgraph's combined output; its nodes came already
                     continue
                 updates.append((node, update or {}))
-                print(f"{node} gave: {summary(node, update or {})}", flush=True)
+                print(f"{node} gave: {describe(node, update or {})}", flush=True)
         if question:
             asked = question
             inp = Command(resume={"decisions": ask(question)})

@@ -1,0 +1,259 @@
+"""HTTP API: start a run, follow it, answer its questions, download the result.
+
+Run locally (.env holds the variables in .env.example), either all in containers:
+    docker compose up --build
+or the API on this machine, with reload:
+    docker compose up -d --wait db
+    python -m backend.api.migrate    # needs DATABASE_URL in the shell
+    uvicorn backend.api.app:create_app --factory --reload --env-file .env
+"""
+import asyncio
+import logging
+import re
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import timedelta
+
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
+from fastapi.concurrency import run_in_threadpool
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi.sse import EventSourceResponse, ServerSentEvent
+from langgraph.checkpoint.postgres import PostgresSaver
+from psycopg.rows import dict_row
+from psycopg_pool import ConnectionPool
+from pydantic import BaseModel, StrictBool
+from sqlalchemy import create_engine
+from starlette.datastructures import UploadFile as StarletteUploadFile
+
+from backend.agents.job_analyst import JobPostingInputError, validate_job_description
+from backend.api.auth import AuthError, ClerkVerifier
+from backend.api.limits import RateLimiter
+from backend.api.logs import RequestLog, configure_logging
+from backend.api.runs import RunManager
+from backend.api.settings import Settings
+from backend.api.store import Run, RunStore, Status, sqlalchemy_url
+from backend.assembly.docx_render import render_docx
+from backend.graph.pipeline import build_graph, checkpoint_serde
+from backend.llm.client import LLMClient
+from backend.text_extraction import MAX_FILE_BYTES
+
+logger = logging.getLogger(__name__)
+
+DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+EVENT_CHECK_SECONDS = 0.5  # how often an open stream looks for new events
+CLEANUP_EVERY_SECONDS = 3600
+MAX_BODY = 64 * 1024  # any request, unless its route allows more
+MAX_UPLOAD_BODY = MAX_FILE_BYTES + 512 * 1024  # the PDF plus the job text and form overhead
+RUN_ID = re.compile(r"[0-9a-f]{32}")
+
+bearer = HTTPBearer(auto_error=False)  # also adds the "Authorize" button to /docs
+
+# POST /runs reads its form by hand (after auth), so its fields are described for /docs here.
+UPLOAD_FORM = {"requestBody": {"required": True, "content": {"multipart/form-data": {"schema": {
+    "type": "object", "required": ["resume", "job_description"],
+    "properties": {"resume": {"type": "string", "format": "binary"},
+                   "job_description": {"type": "string"}}}}}}}
+
+
+class RunView(BaseModel):
+    run_id: str
+    status: Status
+    pending: list[dict] | None = None  # only while awaiting_confirmation
+    error: str | None = None
+
+
+class Decisions(BaseModel):
+    decisions: dict[str, StrictBool]  # strict: "yes" or 1 is refused, not read as True
+
+
+def current_user(request: Request,
+                 credentials: HTTPAuthorizationCredentials | None = Depends(bearer)) -> str:
+    """The Clerk user id from the Bearer token, after the per-user rate limit."""
+    if credentials is None:
+        raise HTTPException(401, "Not signed in.", headers={"WWW-Authenticate": "Bearer"})
+    try:
+        user = request.app.state.verifier.verify(credentials.credentials)
+    except AuthError:
+        raise HTTPException(401, "Not signed in.", headers={"WWW-Authenticate": "Bearer"})
+    request.state.user = user  # for the access log
+    if wait := request.app.state.limiter.retry_after(user):
+        raise HTTPException(429, "Too many requests.", headers={"Retry-After": str(wait)})
+    return user
+
+
+def manager(request: Request) -> RunManager:
+    return request.app.state.manager
+
+
+def owned_run(run_id: str, user: str = Depends(current_user),
+              runs: RunManager = Depends(manager)) -> Run:
+    run = runs.get(run_id, user) if RUN_ID.fullmatch(run_id) else None  # malformed: no DB call
+    if run is None:
+        raise HTTPException(404, "Run not found.")
+    return run
+
+
+def build_manager(database_url: str):
+    """The production wiring: Postgres for both checkpoints and runs. Returns (manager, close).
+    The tables must exist already: backend.api.migrate creates them."""
+    pool = ConnectionPool(database_url, open=True,  # settings PostgresSaver requires
+                          kwargs={"autocommit": True, "prepare_threshold": 0, "row_factory": dict_row})
+    saver = PostgresSaver(pool, serde=checkpoint_serde())
+    engine = create_engine(sqlalchemy_url(database_url), pool_pre_ping=True)
+    runs = RunManager(build_graph(checkpointer=saver), RunStore(engine), LLMClient)
+
+    def close():
+        # Runs not started yet are cancelled and stay "running": recover() picks them up next time.
+        runs.executor.shutdown(wait=True, cancel_futures=True)
+        pool.close()
+        engine.dispose()
+    return runs, close
+
+
+async def cleanup_forever(runs: RunManager, retention: timedelta) -> None:
+    while True:
+        try:
+            if removed := await run_in_threadpool(runs.cleanup, retention):
+                logger.info("cleanup removed %d expired runs", removed)
+        except Exception:
+            logger.exception("cleanup failed")  # try again next hour
+        await asyncio.sleep(CLEANUP_EVERY_SECONDS)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    close = None
+    if app.state.manager is None:
+        app.state.manager, close = await run_in_threadpool(build_manager,
+                                                           app.state.settings.database_url)
+    await run_in_threadpool(app.state.manager.recover)
+    cleanup = asyncio.create_task(cleanup_forever(app.state.manager, app.state.settings.retention))
+    yield
+    cleanup.cancel()
+    if close:
+        await run_in_threadpool(close)
+
+
+def create_app(settings: Settings | None = None, runs: RunManager | None = None,
+               verifier: ClerkVerifier | None = None) -> FastAPI:
+    """With no arguments, everything comes from the environment. Tests pass their own."""
+    if settings is None:
+        configure_logging()
+        settings = Settings.from_env()
+    app = FastAPI(title="Resume optimizer", lifespan=lifespan, max_body_size=MAX_BODY)
+    app.state.settings = settings
+    app.state.manager = runs
+    app.state.verifier = verifier or ClerkVerifier(settings.clerk_issuer, settings.allowed_origins)
+    app.state.limiter = RateLimiter(settings.requests_per_minute)
+    app.add_middleware(  # only our frontend may call from a browser; no cookies are used
+        CORSMiddleware, allow_origins=list(settings.allowed_origins),
+        allow_methods=["GET", "POST", "DELETE"],
+        allow_headers=["Authorization", "Content-Type", "Last-Event-ID"],
+        expose_headers=["X-Request-ID"])  # the frontend can show it with an error
+    app.add_middleware(RequestLog)  # added last, so outermost: it sees every response
+
+    @app.get("/health")
+    def health():
+        """Liveness: the process answers. No database, so a database outage doesn't
+        make the platform restart healthy containers."""
+        return {"status": "ok"}
+
+    @app.get("/ready")
+    def ready():
+        """Readiness: the database answers. The load balancer sends traffic only then."""
+        try:
+            app.state.manager.store.ping()
+        except Exception:
+            logger.exception("readiness check failed")
+            raise HTTPException(503, "Not ready.")
+        return {"status": "ok"}
+
+    def view(run: Run) -> RunView:
+        pending = app.state.manager.pending(run.id) if run.status == "awaiting_confirmation" else None
+        return RunView(run_id=run.id, status=run.status, pending=pending, error=run.error)
+
+    def fresh_view(run_id: str) -> RunView | None:
+        run = app.state.manager.store.get(run_id)
+        return view(run) if run else None
+
+    @app.post("/runs", status_code=202, response_model=RunView, max_body_size=MAX_UPLOAD_BODY,
+              openapi_extra=UPLOAD_FORM)
+    async def start_run(request: Request, user: str = Depends(current_user),
+                        runs: RunManager = Depends(manager)):
+        # The body is read here, after the token passed: anonymous uploads are refused unread.
+        async with request.form(max_files=1, max_fields=1) as form:
+            resume, job_description = form.get("resume"), form.get("job_description")
+            if not isinstance(resume, StarletteUploadFile) or not isinstance(job_description, str):
+                raise HTTPException(422, "Send the resume file and the job description.")
+            pdf = await resume.read(MAX_FILE_BYTES + 1)
+        return await run_in_threadpool(admit, user, pdf, job_description, runs)
+
+    def admit(user: str, pdf: bytes, job_description: str, runs: RunManager) -> RunView:
+        # Checks that cost nothing come first; a rejected request never uses up a run.
+        if len(pdf) > MAX_FILE_BYTES:
+            raise HTTPException(413, f"The resume must be at most {MAX_FILE_BYTES // 2**20} MB.")
+        if not pdf.startswith(b"%PDF-"):  # the bytes, not the filename or the claimed type
+            raise HTTPException(415, "The resume must be a PDF.")
+        try:
+            job_description = validate_job_description(job_description)
+        except JobPostingInputError as e:
+            raise HTTPException(422, str(e))
+        full = runs.store.take_run_quota(user, settings.runs_per_user_per_day, settings.runs_per_day)
+        if full == "user":
+            raise HTTPException(429, f"You've used your {settings.runs_per_user_per_day} runs "
+                                     "for today. Try again tomorrow (UTC).")
+        if full == "all":
+            raise HTTPException(429, "The service has reached its daily limit. Try again tomorrow.")
+        return view(runs.start(user, pdf, job_description))
+
+    @app.get("/runs/{run_id}", response_model=RunView)
+    def get_run(run: Run = Depends(owned_run)):
+        return view(run)
+
+    @app.get("/runs/{run_id}/events", response_class=EventSourceResponse)
+    async def events(run: Run = Depends(owned_run), runs: RunManager = Depends(manager),
+                     last_event_id: str | None = Header(default=None)) -> AsyncIterator[ServerSentEvent]:
+        """Progress events as they happen, then one status event, then the stream closes.
+        A reconnecting browser sends Last-Event-ID and gets only what it missed.
+        The token is checked when the stream opens; a reconnect sends a fresh one."""
+        sent = int(last_event_id) + 1 if last_event_id and last_event_id.isdigit() else 0
+        while True:
+            # the status before the events: a run's last events are saved before its status changes
+            current = await run_in_threadpool(runs.store.get, run.id)
+            if current is None:  # deleted meanwhile
+                return
+            for seq, data in await run_in_threadpool(runs.store.events_from, run.id, sent):
+                yield ServerSentEvent(data=data, event="progress", id=str(seq))
+                sent = seq + 1
+            if current.status != "running":
+                final = await run_in_threadpool(fresh_view, run.id)
+                if final and final.status == current.status:  # else an answer resumed it: go on
+                    yield ServerSentEvent(data=final.model_dump(), event="status")
+                    return
+            await asyncio.sleep(EVENT_CHECK_SECONDS)
+
+    @app.post("/runs/{run_id}/decisions", status_code=202, response_model=RunView)
+    def decide(body: Decisions, run: Run = Depends(owned_run), runs: RunManager = Depends(manager)):
+        if run.status != "awaiting_confirmation":
+            raise HTTPException(409, f"The run isn't waiting for answers; it is {run.status}.")
+        unknown = set(body.decisions) - {p["rewrite_id"] for p in runs.pending(run.id)}
+        if unknown:
+            raise HTTPException(422, f"Unknown rewrite ids: {sorted(unknown)}")
+        if not runs.decide(run.id, body.decisions):  # lost a race with another answer
+            raise HTTPException(409, "The run was already answered.")
+        return fresh_view(run.id)
+
+    @app.get("/runs/{run_id}/resume.docx")
+    def download(run: Run = Depends(owned_run), runs: RunManager = Depends(manager)):
+        if run.status != "done":
+            raise HTTPException(409, f"The resume isn't ready; the run is {run.status}.")
+        return Response(render_docx(runs.assembled(run.id)), media_type=DOCX_TYPE,
+                        headers={"Content-Disposition": 'attachment; filename="resume.docx"'})
+
+    @app.delete("/runs/{run_id}", status_code=204)
+    def delete_run(run: Run = Depends(owned_run), runs: RunManager = Depends(manager)):
+        if not runs.delete(run):
+            raise HTTPException(409, "The run is still running; delete it when it finishes.")
+
+    return app

@@ -1,4 +1,4 @@
-import json, logging, os, threading, time
+import logging, os, threading, time
 import anthropic
 from pydantic import BaseModel, ValidationError
 
@@ -11,6 +11,8 @@ MODELS = {
 }
 # USD per million tokens (input, output)
 PRICES = {"fast": (0.1, 0.5), "strong": (2.0, 10.0), "judge": (4.0, 20.0)}
+# Per attempt: a stuck connection can't hold a worker forever. Long enough for a full reply.
+TIMEOUT = anthropic.Timeout(300.0, connect=10.0)  # the SDK's own type, whatever HTTP library it uses
 
 
 class BudgetExceeded(Exception):
@@ -19,7 +21,7 @@ class BudgetExceeded(Exception):
 
 class LLMClient:
     def __init__(self, token_ceiling: int = 200_000):
-        self._api = anthropic.Anthropic(max_retries=3)
+        self._api = anthropic.Anthropic(max_retries=3, timeout=TIMEOUT)
         self.token_ceiling = token_ceiling
         self.tokens_used = 0
         self.tokens_by_agent: dict[str, int] = {}
@@ -60,12 +62,12 @@ class LLMClient:
         tin = usage.input_tokens if usage else 0
         tout = usage.output_tokens if usage else 0
         p_in, p_out = PRICES[tier]
-        log.info(json.dumps({
+        log.info("llm call", extra={  # fields, so CloudWatch can query them
             "agent": agent, "model": model, "ok": ok,
             "input_tokens": tin, "output_tokens": tout,
             "latency_s": round(time.time() - start, 2),
             "cost_usd": round(tin * p_in / 1e6 + tout * p_out / 1e6, 6),
-        }))
+        })
 
 class FakeLLMClient:
     """Same call signature, no network. Tests give it canned objects per agent: one
