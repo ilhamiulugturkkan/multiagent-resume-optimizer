@@ -1,13 +1,28 @@
+import logging
+import math
+import multiprocessing
+import os
+import resource
+import signal
 import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
 import pymupdf
 
+logger = logging.getLogger(__name__)
+
 OCR_DPI = 300  # resolution pages are rendered at before Tesseract reads them
 OCR_TIMEOUT_S = 120
+MAX_OCR_PIXELS = 25_000_000  # ~3 Letter pages at 300 DPI: one render stays near 25 MB
 MAX_FILE_BYTES = 5 * 1024 * 1024  # 5 MB
 MAX_PAGES = 5
+# The isolated reader: a crafted PDF can make MuPDF use gigabytes or never finish
+CHILD_MEMORY_BYTES = 1024 * 2**20
+EXTRACTION_TIMEOUT_S = 180
+TOO_COMPLEX = "This PDF is too large or complex to read. Try exporting it again."
+TOO_SLOW = "Reading this PDF took too long. Try exporting it again."
 
 
 class TextExtractionError(ValueError):
@@ -24,6 +39,14 @@ class ExtractedText:
     used_ocr: bool  # True if any page was read with OCR, so the text may contain misreads
 
 
+def _ocr_dpi(page: pymupdf.Page) -> int:
+    """OCR_DPI, lowered for oversized pages: a PDF page can be 200 inches square."""
+    square_inches = page.rect.width * page.rect.height / 72**2
+    if square_inches <= 0:
+        return OCR_DPI
+    return max(1, min(OCR_DPI, int(math.sqrt(MAX_OCR_PIXELS / square_inches))))
+
+
 def _ocr_page(page: pymupdf.Page) -> str:
     """OCR one page with the tesseract binary, on a grayscale render.
 
@@ -31,7 +54,7 @@ def _ocr_page(page: pymupdf.Page) -> str:
     resumes, while tesseract's default page segmentation (--psm 3) keeps it and reads
     columns one after another. Grayscale keeps dark text on tinted header bands.
     """
-    png = page.get_pixmap(dpi=OCR_DPI, colorspace=pymupdf.csGRAY).tobytes("png")
+    png = page.get_pixmap(dpi=_ocr_dpi(page), colorspace=pymupdf.csGRAY).tobytes("png")
     try:
         result = subprocess.run(["tesseract", "stdin", "stdout", "-l", "eng", "--psm", "3"],
                                 input=png, capture_output=True, check=True,
@@ -109,3 +132,54 @@ def extract_pdf_text(source: str | Path | bytes) -> ExtractedText:
     if links:
         text += f"\n\n{LINKS_HEADING}\n" + "\n".join(links)
     return ExtractedText(text=text, used_ocr=any(ocr for t, ocr in pages if t))
+
+
+def _extract_in_child(source: str | Path | bytes, conn, memory_bytes: int) -> None:
+    os.setpgrp()  # its own process group, so a kill also reaches tesseract
+    if sys.platform == "linux":  # macOS doesn't enforce address-space limits
+        resource.setrlimit(resource.RLIMIT_AS, (memory_bytes, memory_bytes))
+    try:
+        result = ("ok", extract_pdf_text(source))
+    except (TextExtractionError, OCRUnavailableError) as e:
+        result = ("error", e)
+    except BaseException as e:  # MemoryError or a MuPDF failure: the file, most likely
+        result = ("crash", type(e).__name__)
+    try:
+        conn.send(result)
+    except Exception:
+        pass  # the parent sees the pipe close: a crash
+
+
+def _stop(child) -> None:
+    if child.is_alive():
+        try:
+            os.killpg(child.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):  # before setpgrp ran
+            child.kill()
+    child.join()
+
+
+def extract_pdf_text_isolated(source: str | Path | bytes, memory_bytes: int = CHILD_MEMORY_BYTES,
+                              timeout_s: float = EXTRACTION_TIMEOUT_S) -> ExtractedText:
+    """extract_pdf_text in a child process with a memory cap and a time limit, for files
+    from users. A malicious PDF then fails its own run instead of taking down the server."""
+    ctx = multiprocessing.get_context("spawn")  # not fork: the server has threads
+    receive, send = ctx.Pipe(duplex=False)
+    child = ctx.Process(target=_extract_in_child, args=(source, send, memory_bytes),
+                        daemon=True)
+    child.start()
+    send.close()  # else recv() never sees EOF when the child dies
+    try:
+        kind, value = receive.recv() if receive.poll(timeout_s) else ("timeout", None)
+    except EOFError:  # died without answering: hit the memory cap, or crashed in C
+        kind, value = "crash", None
+    finally:
+        _stop(child)
+        receive.close()
+    if kind == "ok":
+        return value
+    if kind == "error":
+        raise value
+    logger.warning("pdf extraction failed", extra={
+        "reason": kind, "detail": value, "exitcode": child.exitcode})
+    raise TextExtractionError(TOO_SLOW if kind == "timeout" else TOO_COMPLEX)
