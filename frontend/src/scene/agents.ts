@@ -27,7 +27,7 @@ export const AGENTS: Agent[] = [
   { id: "job", name: "JOB ANALYST", x: 6, y: 90, body: { B: "y", D: "Y" }, prop: JOB_PROP,
     role: "Pulls the must-have and nice-to-have skills, keywords and seniority out of the job post." },
   { id: "gap", name: "GAP ANALYZER", x: 60, y: ROW, body: { B: "t", D: "T" }, prop: GAP_PROP,
-    role: "Weighs the two: which bullets already fit, which are weak, which requirements are missing." },
+    role: "Weighs the two: which bullets already fit, which are weak, which requirements are missing. At the end, scores the finished resume again." },
   { id: "rewriter", name: "REWRITER", x: 112, y: ROW, body: { B: "s", D: "S" }, prop: REWRITER_PROP,
     role: "Rephrases weak bullets for the job, using only facts that are already in your resume." },
   { id: "critic", name: "CRITIC", x: 164, y: ROW, body: { B: "r", D: "R" }, prop: CRITIC_PROP,
@@ -56,4 +56,6 @@ export const LINKS: Record<LinkId, Pt[]> = {
   "critic-you": [[195, MID], [214, MID]],
   "you-assembler": [[247, MID], [266, MID]],
   "assembler-output": [[299, MID], [318, MID]],
+  // back under the row: the finished resume is scored again
+  "assembler-gap": [[283, 87], [283, 93], [75, 93], [75, 87]],
 };

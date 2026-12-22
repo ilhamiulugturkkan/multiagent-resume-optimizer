@@ -5,7 +5,7 @@ export type AgentId = "parser" | "job" | "gap" | "rewriter" | "critic" | "you" |
 export type AgentState = "idle" | "waiting" | "working" | "done" | "failed";
 export type LinkId =
   | "parser-gap" | "job-gap" | "gap-rewriter" | "rewriter-critic" | "critic-rewriter"
-  | "critic-you" | "you-assembler" | "assembler-output";
+  | "critic-you" | "you-assembler" | "assembler-output" | "assembler-gap";
 export type LinkState = "idle" | "active" | "done";
 
 export const MAX_PASSES = 3;
@@ -60,14 +60,15 @@ export function deriveScene(events: ProgressEvent[], status: RunStatus): Scene {
   const flow = (from: AgentId, to: AgentId): LinkState =>
     a[from] !== "done" ? "idle" : a[to] === "working" ? "active" : a[to] === "done" ? "done" : "idle";
   const links: Record<LinkId, LinkState> = {
-    "parser-gap": flow("parser", "gap"),
-    "job-gap": flow("job", "gap"),
-    "gap-rewriter": a.gap === "done" ? (pass === 0 && a.rewriter === "working" ? "active" : "done") : "idle",
+    "parser-gap": seen("gap_analyzer") ? "done" : flow("parser", "gap"),
+    "job-gap": seen("gap_analyzer") ? "done" : flow("job", "gap"),
+    "gap-rewriter": seen("gap_analyzer") ? (pass === 0 && a.rewriter === "working" ? "active" : "done") : "idle",
     "rewriter-critic": a.critic === "working" ? "active" : pass > 0 ? "done" : "idle",
     "critic-rewriter": pass > 0 && a.rewriter === "working" ? "active" : pass > 1 ? "done" : "idle",
     "critic-you": seen("finalize") ? (a.you === "working" ? "active" : "done") : "idle",
     "you-assembler": flow("you", "assembler"),
     "assembler-output": seen("assemble") || status === "done" ? "done" : "idle",
+    "assembler-gap": seen("rescore") ? "done" : seen("assemble") && status !== "done" ? "active" : "idle",
   };
   return { agents: a, links, pass, output: seen("assemble") || status === "done" };
 }
@@ -84,7 +85,7 @@ export function transfersFor(e: ProgressEvent, events: ProgressEvent[]): LinkId[
     case "critic": return num(e, "flagged") > 0 && pass < MAX_PASSES ? ["critic-rewriter"] : [];
     case "finalize": return num(e, "pending") > 0 ? ["critic-you"] : ["critic-you", "you-assembler"];
     case "confirm": return ["you-assembler"];
-    case "assemble": return ["assembler-output"];
+    case "assemble": return ["assembler-output", "assembler-gap"];
     case "rescore": return [];
   }
 }

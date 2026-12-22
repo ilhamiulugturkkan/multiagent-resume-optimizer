@@ -68,7 +68,7 @@ export function Workshop({ scene, events, selected, onSelect, label }: Props) {
 function describeScene(scene: Scene): string {
   const working = AGENTS.filter((a) => scene.agents[a.id] === "working").map((a) => a.name.toLowerCase());
   return `Agent workshop: parser and job analyst feed the gap analyzer, then rewriter and critic loop, ` +
-    `then you, then the assembler. ${working.length ? `Working now: ${working.join(", ")}.` : ""}`;
+    `then you, then the assembler, and the gap analyzer scores the result. ${working.length ? `Working now: ${working.join(", ")}.` : ""}`;
 }
 
 function Floor() {
@@ -82,13 +82,19 @@ function Floor() {
 
 function Pipe({ points, state }: { points: readonly (readonly [number, number])[]; state: LinkState }) {
   const [ex, ey] = points[points.length - 1];
-  const [px] = points[points.length - 2];
-  const dir = ex >= px ? 1 : -1;
+  const [px, py] = points[points.length - 2];
+  const vertical = ex === px;
+  const dir = vertical ? (ey >= py ? 1 : -1) : ex >= px ? 1 : -1;
   return (
     <g className={`pipe pipe--${state}`}>
       <polyline points={points.map(([x, y]) => `${x + 0.5},${y + 0.5}`).join(" ")} />
-      <rect x={ex - dir * 2} y={ey - 1} width={1} height={3} className="pipe__head" />
-      <rect x={ex - dir} y={ey} width={1} height={1} className="pipe__head" />
+      {vertical ? <>
+        <rect x={ex - 1} y={ey - dir * 2} width={3} height={1} className="pipe__head" />
+        <rect x={ex} y={ey - dir} width={1} height={1} className="pipe__head" />
+      </> : <>
+        <rect x={ex - dir * 2} y={ey - 1} width={1} height={3} className="pipe__head" />
+        <rect x={ex - dir} y={ey} width={1} height={1} className="pipe__head" />
+      </>}
     </g>
   );
 }

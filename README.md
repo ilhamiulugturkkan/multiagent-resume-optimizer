@@ -34,8 +34,11 @@ flowchart LR
     U -- yes, user decides --> S[Assemble]
     U -- no --> S
     S --> D[DOCX]
-    S --> X[Rescore + report]
+    S -. final resume .-> G
+    G -. rescore .-> X[Run report]
 ```
+
+The dashed path is the last step: the gap analyzer scores the finished resume with the same rules as the first pass, so the before and after scores are comparable. When no rewrite was applied it skips the LLM call and reuses the first score.
 
 Agents never copy text between each other. They point at it by id. Code assigns ids after each agent returns (`exp0-b1`, `skill3`, `must2`, `rw0`), and code verifies every id an LLM later cites. That check is what makes the no-fabrication rule enforceable.
 
@@ -164,8 +167,9 @@ npm run dev                        # http://localhost:5173
 | Page | What it shows |
 |---|---|
 | `/runs/demo` | A scripted sample run: no sign-in, no API calls. Stops at the review for your decisions |
-| `/runs/demo?auto` | The same sample, making its own decisions and playing through to the result. Good for showing the app to someone |
+| `/runs/demo?auto` | The same sample, making its own decisions and playing through to the result and the run report. Good for showing the app to someone |
 | `/new` | Sign in, then your recent runs and the form to start a new one |
+| `/runs/<id>` | One of your runs, live: the workshop, the review when it needs your decisions, then the download and the run report (score before and after, requirements met, partly met or missing, every change, refusals and your decisions) |
 
 ## Privacy
 
