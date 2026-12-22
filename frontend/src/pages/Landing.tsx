@@ -5,6 +5,7 @@ import { useDemoRun } from "../run/demo";
 import { deriveScene, narrate, type AgentId } from "../run/derive";
 import { agentById } from "../scene/agents";
 import { DialogBox } from "../scene/DialogBox";
+import { TokenMeter } from "../scene/TokenMeter";
 import { Workshop } from "../scene/Workshop";
 
 export function Landing() {
@@ -42,6 +43,7 @@ export function Landing() {
             <button className="link-button" onClick={() => setSelected(null)}>Back to the run</button>
           )}
         </div>
+        <TokenMeter tokens={snapshot.tokens} working={snapshot.status === "running"} />
         <Workshop scene={scene} events={snapshot.events} selected={selected} onSelect={setSelected} />
         <DialogBox lines={lines} showLog={false} />
       </section>

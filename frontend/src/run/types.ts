@@ -13,6 +13,11 @@ export type ProgressEvent = {
   data: Record<string, unknown>;
 };
 
+// What one step used; on progress events from nodes that call an LLM.
+export type TokenSpend = { input: number; output: number; cost_usd: number };
+// The run's total so far, and the ceiling one run may use.
+export type RunTokens = { input: number; output: number; total: number; cost_usd: number; budget: number };
+
 export type PendingRewrite = {
   rewrite_id: string;
   new_text: string;
@@ -36,5 +41,6 @@ export type RunSnapshot = {
   events: ProgressEvent[];
   pending: PendingRewrite[] | null;
   draft: DraftResume | null;
+  tokens: RunTokens;
   error: string | null;
 };

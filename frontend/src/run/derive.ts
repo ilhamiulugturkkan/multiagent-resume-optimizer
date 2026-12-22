@@ -1,5 +1,5 @@
 // From the event list and status: who is working, which pipes carry data, what to say.
-import type { Node, ProgressEvent, RunStatus } from "./types";
+import type { Node, ProgressEvent, RunStatus, TokenSpend } from "./types";
 
 export type AgentId = "parser" | "job" | "gap" | "rewriter" | "critic" | "you" | "assembler";
 export type AgentState = "idle" | "waiting" | "working" | "done" | "failed";
@@ -87,7 +87,11 @@ export function transfersFor(e: ProgressEvent, events: ProgressEvent[]): LinkId[
   }
 }
 
-export type Line = { speaker: AgentId; text: string };
+export type Line = { speaker: AgentId; text: string; tokens?: number };
+
+export function spentOn(e: ProgressEvent): TokenSpend | undefined {
+  return e.data.tokens as TokenSpend | undefined;
+}
 
 function lineFor(e: ProgressEvent, events: ProgressEvent[]): Line | null {
   const seenBefore = (n: Node) => events.some((x) => x.node === n && x.seq < e.seq);
@@ -127,7 +131,8 @@ export function narrate(events: ProgressEvent[], status: RunStatus, error: strin
   const lines: Line[] = [{ speaker: "parser", text: "Got your files. I'm reading your resume while Job Analyst studies the job post." }];
   for (const e of events) {
     const line = lineFor(e, events);
-    if (line) lines.push(line);
+    const spent = spentOn(e);
+    if (line) lines.push(spent ? { ...line, tokens: spent.input + spent.output } : line);
   }
   if (status === "awaiting_confirmation") {
     lines.push({ speaker: "you", text: `Your turn: ${plural(pendingCount, "rewrite")} ${pendingCount === 1 ? "is" : "are"} highlighted in your resume below. Keep what you wrote, or take the rewrite.` });

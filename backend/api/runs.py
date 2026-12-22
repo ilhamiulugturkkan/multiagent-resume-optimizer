@@ -8,9 +8,10 @@ from langgraph.types import Command
 
 from backend.api.logs import run_id as log_run_id
 from backend.api.store import Run, RunStore
+from backend.assembly.draft import draft_view
 from backend.agents.job_analyst import JobPostingInputError
 from backend.graph.pipeline import PipelineContext
-from backend.graph.progress import describe
+from backend.graph.progress import TokenMeter, describe, summarize
 from backend.llm.client import FakeLLMClient, LLMClient
 from backend.schemas import AssembledResume
 from backend.text_extraction import TextExtractionError
@@ -52,6 +53,11 @@ class RunManager:
     def pending(self, run_id: str) -> list[dict]:
         snapshot = self.graph.get_state(self._config(run_id))
         return [item for i in snapshot.interrupts for item in i.value["pending"]]
+
+    def draft(self, run_id: str) -> dict:
+        """The resume as it stands at the pause: accepted rewrites in, pending ones marked."""
+        values = self.graph.get_state(self._config(run_id)).values
+        return draft_view(values["resume"], values["rewrites"])
 
     def assembled(self, run_id: str) -> AssembledResume:
         return self.graph.get_state(self._config(run_id)).values["assembled"]
@@ -104,26 +110,40 @@ class RunManager:
                 self.executor.submit(self._execute, run.id, None)
             logger.info("recovered run %s", run.id)
 
+    def _charge_rest(self, run_id: str, meter: TokenMeter | None) -> None:
+        """A step that failed midway still spent tokens: count them in the run's total."""
+        try:
+            if meter and any((rest := meter.rest())[k] for k in ("input", "output")):
+                self.store.add_tokens(run_id, rest)
+        except Exception:
+            logger.exception("counting a failed run's tokens failed")  # the status matters more
+
     def _execute(self, run_id: str, graph_input) -> None:
         # Everything inside the try: an executor swallows exceptions, so one escaping here
         # would leave the run "running" forever with nothing logged.
         token = log_run_id.set(run_id)  # every log line from this run carries its id
+        meter = None
         try:
             # A new client per call: its token ceiling is the budget. Resuming makes no LLM calls.
             context = PipelineContext(llm=self.llm_factory())
+            meter = TokenMeter(context.llm)
             # subgraphs=True also streams the nodes inside the review subgraph
             for _, chunk in self.graph.stream(graph_input, self._config(run_id), context=context,
                                               stream_mode="updates", subgraphs=True):
                 for node, update in chunk.items():
                     if node in ("__interrupt__", "review"):  # the pause; the subgraph's total
                         continue
-                    self.store.add_event(run_id, node, describe(node, update or {}))
+                    update = update or {}
+                    self.store.add_event(run_id, node, describe(node, update), summarize(node, update),
+                                         meter.take(node))
             snapshot = self.graph.get_state(self._config(run_id))
             self.store.set_status(run_id, "awaiting_confirmation" if snapshot.interrupts else "done")
         except (TextExtractionError, JobPostingInputError) as e:  # the user's input: fixable
+            self._charge_rest(run_id, meter)
             self.store.set_status(run_id, "failed", str(e))
         except Exception:
             logger.exception("run failed")  # details in logs, never to the client
+            self._charge_rest(run_id, meter)
             self.store.set_status(run_id, "failed", GENERIC_ERROR)
         finally:
             log_run_id.reset(token)  # the worker thread runs other runs next

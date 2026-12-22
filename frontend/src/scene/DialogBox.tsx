@@ -5,6 +5,7 @@ import { HUMAN, HUMAN_FACE, ROBOT, ROBOT_FACE } from "../pixel/sprites";
 import type { Line } from "../run/derive";
 import { agentById } from "./agents";
 import { useReducedMotion } from "./motion";
+import { fmt } from "./TokenMeter";
 
 type Props = { lines: Line[]; showLog?: boolean };
 
@@ -22,7 +23,10 @@ export function DialogBox({ lines, showLog = true }: Props) {
       <div className="dialog__box">
         <Portrait id={line.speaker} />
         <div className="dialog__body">
-          <div className="dialog__name">{agent.name}</div>
+          <div className="dialog__name">
+            {agent.name}
+            {line.tokens !== undefined && <span className="dialog__tokens">{fmt(line.tokens)} tokens</span>}
+          </div>
           <p className="dialog__text">
             {shown}
             <span className={`dialog__cursor${typing ? "" : " dialog__cursor--blink"}`} aria-hidden="true" />
@@ -38,7 +42,10 @@ export function DialogBox({ lines, showLog = true }: Props) {
           {open && (
             <ol className="log">
               {lines.map((l, i) => (
-                <li key={i}><span className="log__who">{agentById[l.speaker].name}</span> {l.text}</li>
+                <li key={i}>
+                  <span className="log__who">{agentById[l.speaker].name}</span> {l.text}
+                  {l.tokens !== undefined && <span className="log__tokens"> ({fmt(l.tokens)} tokens)</span>}
+                </li>
               ))}
             </ol>
           )}

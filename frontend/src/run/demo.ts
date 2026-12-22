@@ -1,19 +1,35 @@
 // A scripted run for the landing page and the design preview: no sign-in, no API calls.
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { DraftResume, Node, PendingRewrite, ProgressEvent, RunSnapshot, RunStatus } from "./types";
+import { spentOn } from "./derive";
+import type { DraftResume, Node, PendingRewrite, ProgressEvent, RunSnapshot, RunStatus, RunTokens } from "./types";
 
 type Step = { wait: number; node: Node; data: Record<string, unknown> };
 
+// USD per million tokens, as the backend prices them: fast = parser and job analyst, strong = the rest
+const PRICE = { fast: [0.1, 0.5], strong: [2, 10] } as const;
+const spend = (tier: keyof typeof PRICE, input: number, output: number) =>
+  ({ tokens: { input, output, cost_usd: (input * PRICE[tier][0] + output * PRICE[tier][1]) / 1e6 } });
+export const TOKEN_BUDGET = 200_000;
+
+function totalOf(events: ProgressEvent[]): RunTokens {
+  const t = { input: 0, output: 0, total: 0, cost_usd: 0, budget: TOKEN_BUDGET };
+  for (const e of events) {
+    const s = spentOn(e);
+    if (s) { t.input += s.input; t.output += s.output; t.cost_usd += s.cost_usd; }
+  }
+  return { ...t, total: t.input + t.output };
+}
+
 const UNTIL_REVIEW: Step[] = [
-  { wait: 2600, node: "parser", data: { bullets: 14 } },
-  { wait: 1400, node: "job_analyst", data: { requirements: 9, title: "Data Analyst" } },
-  { wait: 3200, node: "gap_analyzer", data: { score: 58, matched: 5, weak: 4, missing: 2 } },
-  { wait: 3400, node: "rewriter", data: { drafted: 5 } },
-  { wait: 2800, node: "critic", data: { pass: 1, flagged: 3 } },
-  { wait: 2600, node: "revise", data: { revised: 3 } },
-  { wait: 2600, node: "critic", data: { pass: 2, flagged: 2 } },
-  { wait: 2400, node: "revise", data: { revised: 2 } },
-  { wait: 2600, node: "critic", data: { pass: 3, flagged: 2 } },
+  { wait: 2600, node: "parser", data: { bullets: 14, ...spend("fast", 5200, 1900) } },
+  { wait: 1400, node: "job_analyst", data: { requirements: 9, title: "Data Analyst", ...spend("fast", 2100, 600) } },
+  { wait: 3200, node: "gap_analyzer", data: { score: 58, matched: 5, weak: 4, missing: 2, ...spend("strong", 7400, 2300) } },
+  { wait: 3400, node: "rewriter", data: { drafted: 5, ...spend("strong", 8800, 2100) } },
+  { wait: 2800, node: "critic", data: { pass: 1, flagged: 3, ...spend("strong", 9600, 1400) } },
+  { wait: 2600, node: "revise", data: { revised: 3, ...spend("strong", 4100, 900) } },
+  { wait: 2600, node: "critic", data: { pass: 2, flagged: 2, ...spend("strong", 6200, 1000) } },
+  { wait: 2400, node: "revise", data: { revised: 2, ...spend("strong", 3500, 700) } },
+  { wait: 2600, node: "critic", data: { pass: 3, flagged: 2, ...spend("strong", 5800, 900) } },
   { wait: 900, node: "finalize", data: { accepted: 3, pending: 2 } },
 ];
 
@@ -119,6 +135,7 @@ export function useDemoRun({ loop = false, autoDecide = false }: Options = {}) {
     status, events,
     pending: status === "awaiting_confirmation" ? DEMO_PENDING : null,
     draft: status === "awaiting_confirmation" ? DEMO_DRAFT : null,
+    tokens: totalOf(events),
     error: null,
   };
   return { snapshot, decide, restart };

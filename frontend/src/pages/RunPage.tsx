@@ -4,6 +4,7 @@ import { useDemoRun } from "../run/demo";
 import { deriveScene, narrate } from "../run/derive";
 import type { RunStatus } from "../run/types";
 import { DialogBox } from "../scene/DialogBox";
+import { TokenMeter, fmt } from "../scene/TokenMeter";
 import { Workshop } from "../scene/Workshop";
 import { Review } from "./Review";
 
@@ -29,7 +30,7 @@ export function RunPage({ id }: { id: string }) {
 function DemoRun() {
   const { snapshot, decide, restart } = useDemoRun();
   const [notice, setNotice] = useState(false);
-  const { status, events, pending, draft, error } = snapshot;
+  const { status, events, pending, draft, tokens, error } = snapshot;
   const scene = deriveScene(events, status);
   const lines = narrate(events, status, error, pending?.length ?? 0);
 
@@ -39,6 +40,7 @@ function DemoRun() {
         <h1 className="page-title">Sample run</h1>
         <span className={`status status--${status}`}>{STATUS[status]}</span>
       </div>
+      <TokenMeter tokens={tokens} working={status === "running"} />
       <Workshop scene={scene} events={events} />
       <DialogBox lines={lines} />
 
@@ -53,6 +55,7 @@ function DemoRun() {
             <li>3 rewrites passed Critic and were applied.</li>
             <li>1 rewrite you approved; 1 bullet kept as you wrote it.</li>
             <li>Bullets and sections were reordered for the Data Analyst job.</li>
+            <li>Spent {fmt(tokens.total)} tokens, about ${tokens.cost_usd.toFixed(2)}.</li>
           </ul>
           <div className="hero__actions">
             <button className="btn" onClick={() => setNotice(true)}>Download DOCX</button>

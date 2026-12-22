@@ -46,11 +46,12 @@ A run takes a minute or more, so the API starts it in the background and returns
 | Method | Path | What it does |
 |---|---|---|
 | `POST` | `/runs` | Upload a resume PDF and a job description; starts a run |
-| `GET` | `/runs/{id}` | Status, and the rewrites waiting for a decision |
-| `GET` | `/runs/{id}/events` | Live progress as Server-Sent Events; a dropped connection resumes with `Last-Event-ID` |
+| `GET` | `/runs/{id}` | Status, tokens spent and their cost; while it waits, the flagged rewrites and the draft resume to review them in |
+| `GET` | `/runs/{id}/events` | Live progress as Server-Sent Events, each with its numbers (scores, counts, tokens); a dropped connection resumes with `Last-Event-ID` |
 | `POST` | `/runs/{id}/decisions` | Approve or reject the flagged rewrites; the run continues |
 | `GET` | `/runs/{id}/resume.docx` | Download the result |
 | `DELETE` | `/runs/{id}` | Delete the run and its saved state |
+| `GET` | `/usage` | Runs you have left today |
 | `GET` | `/health`, `/ready` | Liveness and readiness (database reachable) for the load balancer |
 
 Interactive docs are at `/docs` while the server runs.

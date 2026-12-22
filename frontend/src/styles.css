@@ -375,3 +375,46 @@ a:hover { color: var(--brick); }
   .about__img { clip-path: none; }
   .about__stat { opacity: 1; transform: none; }
 }
+
+/* Token meter: an arcade coin counter over the workshop */
+.meter {
+  display: grid; grid-template-columns: auto auto 1fr; align-items: center; gap: 18px;
+  padding: 12px 20px; margin-bottom: 18px;
+}
+.meter__coin { width: 40px; height: 40px; }
+.meter__coin--spin { animation: coin-spin 0.9s steps(4, end) infinite; }
+.meter__count { display: flex; flex-direction: column; line-height: 1; min-width: 150px; }
+.meter__label { font-family: var(--pixel); font-size: 17px; letter-spacing: 1.5px; color: var(--brick); }
+.meter__value { font-family: var(--pixel); font-size: 44px; font-variant-numeric: tabular-nums; }
+.meter__gauge { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.meter__bar {
+  display: grid; grid-template-columns: repeat(24, 1fr); gap: 3px;
+  padding: 4px; background: var(--ink);
+}
+.meter__seg { height: 14px; background: #4a3d31; }
+.meter__bar--low .meter__seg--on { background: var(--forest); }
+.meter__bar--mid .meter__seg--on { background: var(--mustard); }
+.meter__bar--high .meter__seg--on { background: var(--brick); }
+.meter__seg--on { animation: seg-on 0.25s steps(2, end); }
+.meter__seg--tip { animation: blink 0.6s steps(1) infinite; }
+.meter__detail { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 14px; color: #6b5a48; }
+.meter__budget { margin-left: auto; }
+.dialog__tokens, .log__tokens { font-family: var(--mono); font-size: 13px; color: #6b5a48; letter-spacing: 0; }
+.dialog__tokens { margin-left: 12px; padding: 1px 6px; background: var(--cream); }
+
+@keyframes coin-spin {
+  0%, 100% { transform: scaleX(1); }
+  25% { transform: scaleX(0.6); }
+  50% { transform: scaleX(0.15); }
+  75% { transform: scaleX(0.6); }
+}
+@keyframes seg-on { from { background: var(--paper); } }
+
+@media (max-width: 760px) {
+  .meter { grid-template-columns: auto 1fr; }
+  .meter__gauge { grid-column: 1 / -1; }
+  .meter__value { font-size: 36px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .meter__coin--spin, .meter__seg--on, .meter__seg--tip { animation: none; }
+}

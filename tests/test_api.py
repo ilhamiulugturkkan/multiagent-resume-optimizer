@@ -22,6 +22,7 @@ from test_auth import ISSUER, ORIGIN, bearer, verifier
 from test_graph import JOB_TEXT, _pdf, bad, fake_llm, ok, rev
 
 ALICE, BOB = bearer("user_alice"), bearer("user_bob")
+NO_TOKENS = {"input": 0, "output": 0, "total": 0, "cost_usd": 0.0, "budget": 200_000}
 
 
 def settings(**changes) -> Settings:
@@ -100,7 +101,8 @@ def test_run_with_nothing_pending_finishes_and_downloads(sample_resume, sample_j
     client = client_for(fake_llm(sample_resume, sample_job, critic=[ok("rw0")]))
     run_id = start(client).json()["run_id"]
     assert client.get(f"/runs/{run_id}", headers=ALICE).json() == {
-        "run_id": run_id, "status": "done", "pending": None, "error": None}
+        "run_id": run_id, "status": "done", "pending": None, "draft": None, "error": None,
+        "tokens": NO_TOKENS}
     r = client.get(f"/runs/{run_id}/resume.docx", headers=ALICE)
     assert r.status_code == 200 and r.headers["content-type"].startswith("application/vnd")
     assert "Wrote SQL reports for the finance team" in docx_text(r.content)
@@ -112,6 +114,19 @@ def test_paused_run_shows_pending_rewrites(paused_client):
     assert body["status"] == "awaiting_confirmation"
     assert [p["rewrite_id"] for p in body["pending"]] == ["rw0"]
     assert client.get(f"/runs/{run_id}/resume.docx", headers=ALICE).status_code == 409
+
+
+def test_paused_run_shows_the_resume_to_review_it_in(paused_client):
+    client, run_id = paused_client
+    draft = client.get(f"/runs/{run_id}", headers=ALICE).json()["draft"]
+    bullets = [b for s in draft["sections"] for e in s.get("entries", []) for b in e["bullets"]]
+    assert {"id": "exp1-b0", "text": "Wrote SQL reports", "pending": "rw0"} in bullets
+
+
+def test_the_draft_is_gone_once_answered(paused_client):
+    client, run_id = paused_client
+    r = client.post(f"/runs/{run_id}/decisions", json={"decisions": {"rw0": True}}, headers=ALICE)
+    assert r.json()["draft"] is None
 
 
 def test_approving_finishes_the_run_with_the_rewrite(paused_client):
@@ -173,7 +188,7 @@ def test_internal_errors_are_not_shown_to_the_user(client_for):
     client = client_for(FakeLLMClient({}))  # every agent call raises KeyError
     body = client.get(f"/runs/{start(client).json()['run_id']}", headers=ALICE).json()
     assert body == {"run_id": body["run_id"], "status": "failed", "pending": None,
-                    "error": GENERIC_ERROR}
+                    "draft": None, "error": GENERIC_ERROR, "tokens": NO_TOKENS}
 
 
 # ---- progress stream (SSE) ----
@@ -200,6 +215,10 @@ def test_stream_replays_progress_then_ends_with_the_status(sample_resume, sample
     assert set(nodes[:2]) == {"parser", "job_analyst"}  # parallel: either order
     assert nodes[2:] == ["gap_analyzer", "rewriter", "critic", "finalize", "confirm", "assemble"]
     assert progress[-1][2]["message"].startswith("final resume reordered")
+    data = {e[2]["node"]: {k: v for k, v in e[2]["data"].items() if k != "tokens"} for e in progress}
+    assert data["gap_analyzer"]["score"] >= 0 and data["rewriter"] == {"drafted": 1, "dropped": 0}
+    assert data["critic"] == {"pass": 1, "flagged": 0, "unjudged": 0}
+    assert data["finalize"] == {"accepted": 1, "pending": 0}
     assert kind == "status" and status["status"] == "done"
 
 
@@ -301,6 +320,40 @@ def test_each_user_has_a_daily_run_limit(sample_resume, sample_job, client_for):
     assert [start(client).status_code for _ in range(3)] == [202, 202, 429]
     assert "used your 2 runs" in start(client).json()["detail"]
     assert start(client, headers=BOB).status_code == 202  # per user
+
+
+def test_each_step_shows_its_tokens_and_the_run_adds_them_up(sample_resume, sample_job, client_for):
+    llm = fake_llm(sample_resume, sample_job, critic=[ok("rw0")])
+    llm.tokens_per_call = (1000, 100)
+    client = client_for(llm)
+    run_id = start(client).json()["run_id"]
+    *progress, (_, _, status) = stream(client, run_id)
+    used = {e[2]["node"]: e[2]["data"].get("tokens") for e in progress}
+    assert (used["critic"]["input"], used["critic"]["output"]) == (1000, 100)  # one call
+    assert used["finalize"] is None and used["assemble"] is None  # code only, no LLM
+    calls = len(llm.calls)
+    total = status["tokens"]
+    assert (total["input"], total["output"], total["total"]) == (1000 * calls, 100 * calls, 1100 * calls)
+    steps = sum(t["cost_usd"] for t in used.values() if t)
+    assert total["cost_usd"] == pytest.approx(steps, abs=1e-4) and steps > 0
+
+
+def test_a_failed_run_still_counts_the_tokens_it_spent(client_for):
+    llm = FakeLLMClient({}, tokens_per_call=(500, 50))  # each call is billed, then raises
+    client = client_for(llm)
+    body = client.get(f"/runs/{start(client).json()['run_id']}", headers=ALICE).json()
+    assert body["status"] == "failed" and body["tokens"]["input"] == 500 * len(llm.calls) > 0
+
+
+def test_usage_shows_the_runs_left_today(sample_resume, sample_job, client_for):
+    client = client_for(fake_llm(sample_resume, sample_job, critic=[ok("rw0")] * 2),
+                        runs_per_user_per_day=3, runs_per_day=2)
+    assert client.get("/usage", headers=ALICE).json() == {"runs_left": 2, "runs_per_day": 3}
+    start(client)
+    assert client.get("/usage", headers=ALICE).json()["runs_left"] == 1
+    start(client, headers=BOB)  # the service's limit is lower than Alice's own now
+    assert client.get("/usage", headers=ALICE).json()["runs_left"] == 0
+    assert client.get("/usage").status_code == 401
 
 
 def test_all_users_together_have_a_daily_run_limit(sample_resume, sample_job, client_for):
