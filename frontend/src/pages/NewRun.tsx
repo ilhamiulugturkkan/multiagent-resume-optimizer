@@ -2,6 +2,7 @@ import { Show, SignInButton } from "@clerk/react";
 import { useEffect, useRef, useState, type DragEvent } from "react";
 import { ApiError, useApi, type Usage } from "../api/client";
 import { navigate } from "../router";
+import type { RunView } from "../run/types";
 import { deriveScene, type Line, type Scene } from "../run/derive";
 import { DialogBox } from "../scene/DialogBox";
 import { Workshop } from "../scene/Workshop";
@@ -9,10 +10,12 @@ import { Workshop } from "../scene/Workshop";
 const MAX_MB = 5;
 const MIN_WORDS = 10;
 const MAX_WORDS = 6000;
+const MAX_CHARS = 60_000;  // the backend's limits, checked here first so nothing is sent in vain
 
-function checkFile(file: File): string | null {
-  if (!(file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf"))) return "That isn't a PDF.";
+async function checkFile(file: File): Promise<string | null> {
   if (file.size > MAX_MB * 1024 * 1024) return `The PDF must be at most ${MAX_MB} MB.`;
+  // the server checks the bytes, not the name, so do the same
+  if ((await file.slice(0, 5).text()) !== "%PDF-") return "That isn't a PDF.";
   return null;
 }
 
@@ -55,6 +58,7 @@ function SignInGate() {
 function useUsage() {
   const { getJson } = useApi();
   const [usage, setUsage] = useState<Usage | null>(null);
+  const [round, setRound] = useState(0);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
@@ -62,12 +66,16 @@ function useUsage() {
       .then((u) => live && setUsage(u))
       .catch((e) => live && setError(e instanceof ApiError ? e.message : "Couldn't load your runs."));
     return () => { live = false; };
-  }, [getJson]);
-  return { usage, error };
+  }, [getJson, round]);
+  return { usage, error, refresh: () => setRound((r) => r + 1) };
 }
 
 function NewRunForm() {
-  const { usage, error: usageError } = useUsage();
+  const { usage, error: usageError, refresh } = useUsage();
+  const { request } = useApi();
+  const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState<string | null>(null);
+  const sendingRef = useRef(false);  // state updates late; this stops a fast double click
   const [file, setFile] = useState<File | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
   const [job, setJob] = useState("");
@@ -75,13 +83,33 @@ function NewRunForm() {
   const input = useRef<HTMLInputElement>(null);
 
   const words = job.trim() ? job.trim().split(/\s+/).length : 0;
-  const jobOk = words >= MIN_WORDS && words <= MAX_WORDS;
+  const tooManyChars = job.trim().length > MAX_CHARS;
+  const jobOk = words >= MIN_WORDS && words <= MAX_WORDS && !tooManyChars;
   const noRunsLeft = usage?.runs_left === 0;
-  const ready = Boolean(file) && jobOk && !noRunsLeft;
+  const ready = Boolean(file) && jobOk && !noRunsLeft && !sending;
 
-  const take = (f: File | undefined) => {
+  const start = async () => {
+    if (!ready || !file || sendingRef.current) return;
+    sendingRef.current = true;
+    setSending(true);
+    setSendError(null);
+    try {
+      const form = new FormData();
+      form.append("resume", file);
+      form.append("job_description", job);
+      const run = await (await request("/runs", { method: "POST", body: form })).json() as RunView;
+      navigate(`/runs/${run.run_id}`);
+    } catch (e) {
+      setSendError(e instanceof ApiError ? e.message : "Couldn't start the run. Please try again.");
+      refresh();  // a refusal may mean the limit was reached meanwhile
+      sendingRef.current = false;
+      setSending(false);
+    }
+  };
+
+  const take = async (f: File | undefined) => {
     if (!f) return;
-    const problem = checkFile(f);
+    const problem = await checkFile(f);
     setFileError(problem);
     setFile(problem ? null : f);
   };
@@ -101,7 +129,7 @@ function NewRunForm() {
       <Workshop scene={scene} events={[]} />
       <DialogBox lines={[line]} showLog={false} />
 
-      <form className="handoff" onSubmit={(e) => { e.preventDefault(); if (ready) navigate("/runs/demo"); }}>
+      <form className="handoff" onSubmit={(e) => { e.preventDefault(); start(); }}>
         <div className="handoff__item">
           <h2 className="handoff__title"><span className="step">1</span> Give Parser your resume</h2>
           <div
@@ -142,12 +170,16 @@ function NewRunForm() {
           />
           <p className={`hint${words > 0 && !jobOk ? " hint--bad" : ""}`}>
             {words} words.{" "}
-            {words < MIN_WORDS ? `At least ${MIN_WORDS} needed.` : words > MAX_WORDS ? `The limit is ${MAX_WORDS}.` : "Looks good."}
+            {words < MIN_WORDS ? `At least ${MIN_WORDS} needed.` : words > MAX_WORDS ? `The limit is ${MAX_WORDS}.`
+              : tooManyChars ? `That's over ${MAX_CHARS.toLocaleString("en-US")} characters.` : "Looks good."}
           </p>
         </div>
 
         <div className="handoff__submit">
-          <button className="btn btn--big" type="submit" disabled={!ready}>Start the agents</button>
+          <button className="btn btn--big" type="submit" disabled={!ready}>
+            {sending ? "Handing it over..." : "Start the agents"}
+          </button>
+          {sendError && <p className="error" role="alert">{sendError}</p>}
           {usageError ? (
             <p className="hint hint--bad" role="alert">{usageError}</p>
           ) : (

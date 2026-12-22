@@ -2,7 +2,13 @@
 import { useState } from "react";
 import type { DraftBullet, DraftResume, PendingRewrite } from "../run/types";
 
-type Props = { draft: DraftResume; pending: PendingRewrite[]; onSubmit: (decisions: Record<string, boolean>) => void };
+type Props = {
+  draft: DraftResume;
+  pending: PendingRewrite[];
+  onSubmit: (decisions: Record<string, boolean>) => void | Promise<void>;
+};
+
+const INLINE = new Set(["skills", "languages"]);  // short items: one comma-separated line, like the DOCX
 
 const norm = (w: string) => w.toLowerCase().replace(/[^\p{L}\p{N}%+#]/gu, "");
 // small words aren't facts; marking them would only add noise
@@ -25,6 +31,19 @@ export function Review({ draft, pending, onSubmit }: Props) {
   const [decisions, setDecisions] = useState<Record<string, boolean>>({});
   const [open, setOpen] = useState<string | null>(pending[0]?.rewrite_id ?? null);
   const decided = pending.filter((p) => p.rewrite_id in decisions).length;
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const submit = async () => {
+    setSending(true);
+    setError(null);
+    try {
+      await onSubmit(decisions);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Couldn't send your decisions. Please try again.");
+      setSending(false);
+    }
+  };
 
   const choose = (id: string, useRewrite: boolean) => {
     setDecisions((d) => ({ ...d, [id]: useRewrite }));
@@ -49,7 +68,7 @@ export function Review({ draft, pending, onSubmit }: Props) {
     return (
       <li key={b.id} className={`bullet bullet--pending bullet--${state}`}>
         <button className="bullet__toggle" onClick={() => setOpen(isOpen ? null : p.rewrite_id)} aria-expanded={isOpen}>
-          {state === "original" ? p.sources.join(" ") : <MarkedRewrite text={p.new_text} sources={p.sources} />}
+          {state === "original" ? b.text : <MarkedRewrite text={p.new_text} sources={p.sources} />}
           <span className="bullet__tag">
             {state === "open" ? "YOUR CALL" : state === "rewrite" ? "USING REWRITE" : "KEPT YOURS"}
           </span>
@@ -62,11 +81,12 @@ export function Review({ draft, pending, onSubmit }: Props) {
             </div>
             <div className="decision__row">
               <span className="decision__label">YOU WROTE</span>
-              <p>{p.sources.join(" / ")}</p>
+              <p>{b.text}</p>
             </div>
             <div className="decision__row">
               <span className="decision__label">CRITIC'S DOUBT</span>
-              <ul className="decision__why">{p.why.map((w) => <li key={w}>{w}</li>)}</ul>
+              {p.why.length ? <ul className="decision__why">{p.why.map((w) => <li key={w}>{w}</li>)}</ul>
+                : <p>It adds words your resume doesn't have.</p>}
             </div>
             <div className="decision__actions">
               <button className={`btn btn--small btn--ghost${choice === false ? " btn--chosen" : ""}`}
@@ -84,12 +104,15 @@ export function Review({ draft, pending, onSubmit }: Props) {
     <section className="review" aria-label="Your decisions">
       <article className="paper">
         <h2 className="paper__name">{draft.name}</h2>
+        {draft.contact && <p className="paper__contact">{draft.contact}</p>}
         {draft.sections.map((s) => (
-          <section key={s.title} className="paper__section">
+          <section key={s.key} className="paper__section">
             <h3 className="paper__title">{s.title}</h3>
-            {s.lines?.map((l) => <p key={l} className="paper__line">{l}</p>)}
-            {s.entries?.map((e) => (
-              <div key={e.heading + e.dates} className="entry">
+            {s.items && (INLINE.has(s.key) && !s.items.some((b) => b.pending)
+              ? <p className="paper__line">{s.items.map((b) => b.text).join(", ")}</p>
+              : <ul className={`bullets${s.key === "summary" ? " bullets--plain" : ""}`}>{s.items.map(renderBullet)}</ul>)}
+            {s.entries?.map((e, i) => (
+              <div key={i} className="entry">
                 <div className="entry__head">
                   <span><strong>{e.heading}</strong>{e.detail && `, ${e.detail}`}</span>
                   {e.dates && <span className="entry__dates">{e.dates}</span>}
@@ -102,8 +125,9 @@ export function Review({ draft, pending, onSubmit }: Props) {
       </article>
       <div className="decide-bar">
         <span>{decided} of {pending.length} decided</span>
-        <button className="btn" disabled={decided < pending.length} onClick={() => onSubmit(decisions)}>
-          Send my decisions
+        {error && <span className="decide-bar__error" role="alert">{error}</span>}
+        <button className="btn" disabled={decided < pending.length || sending} onClick={submit}>
+          {sending ? "Sending..." : "Send my decisions"}
         </button>
       </div>
     </section>

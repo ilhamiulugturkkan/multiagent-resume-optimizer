@@ -51,8 +51,9 @@ export const DEMO_PENDING: PendingRewrite[] = [
 export const DEMO_DRAFT: DraftResume = {
   name: "Alex Morgan",
   sections: [
-    { title: "Summary", lines: ["Data science student with internship experience in analytics and machine learning."] },
+    { key: "summary", title: "Summary", items: [{ id: "summary", text: "Data science student with internship experience in analytics and machine learning." }] },
     {
+      key: "experience",
       title: "Experience",
       entries: [
         {
@@ -75,6 +76,7 @@ export const DEMO_DRAFT: DraftResume = {
       ],
     },
     {
+      key: "projects",
       title: "Projects",
       entries: [
         {
@@ -86,8 +88,8 @@ export const DEMO_DRAFT: DraftResume = {
         },
       ],
     },
-    { title: "Skills", lines: ["Python, SQL, R, pandas, scikit-learn, Git"] },
-    { title: "Education", lines: ["B.S. Computer Science, State University, expected May 2027"] },
+    { key: "skills", title: "Skills", items: ["Python", "SQL", "R", "pandas", "scikit-learn", "Git"].map((t, i) => ({ id: `skill${i}`, text: t })) },
+    { key: "education", title: "Education", entries: [{ heading: "B.S. in Computer Science", detail: "State University", dates: "expected May 2027", bullets: [] }] },
   ],
 };
 

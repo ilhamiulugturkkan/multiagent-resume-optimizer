@@ -32,9 +32,10 @@ export type DraftBullet = {
   pending?: string; // rewrite id waiting for the user's decision
 };
 
-export type DraftEntry = { heading: string; detail?: string; dates?: string; bullets: DraftBullet[] };
-export type DraftSection = { title: string; entries?: DraftEntry[]; lines?: string[] };
-export type DraftResume = { name: string; sections: DraftSection[] };
+export type DraftEntry = { heading: string; detail?: string | null; dates?: string | null; bullets: DraftBullet[] };
+// entries for experience, education, projects; items for the rest (summary, skills, ...)
+export type DraftSection = { key: string; title: string; entries?: DraftEntry[]; items?: DraftBullet[] };
+export type DraftResume = { name: string; contact?: string; sections: DraftSection[] };
 
 export type RunSnapshot = {
   status: RunStatus;
@@ -42,5 +43,15 @@ export type RunSnapshot = {
   pending: PendingRewrite[] | null;
   draft: DraftResume | null;
   tokens: RunTokens;
+  error: string | null;
+};
+
+// GET /runs/{id}, and the stream's final "status" event.
+export type RunView = {
+  run_id: string;
+  status: RunStatus;
+  tokens: RunTokens;
+  pending: PendingRewrite[] | null;
+  draft: DraftResume | null;
   error: string | null;
 };

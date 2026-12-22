@@ -433,3 +433,8 @@ a:hover { color: var(--brick); }
 .clerk-avatar { width: 36px; height: 36px; border-radius: 0; box-shadow: 0 0 0 3px var(--ink); }
 .gate { margin-top: 24px; max-width: 620px; }
 .gate p { margin: 0 0 20px; line-height: 1.7; }
+
+.paper__contact { margin: -4px 0 14px; font-size: 13px; color: #6b5a48; }
+.bullets--plain .bullet { padding-left: 0; }
+.bullets--plain .bullet::before { display: none; }
+.decide-bar__error { color: #f2a08f; font-family: var(--mono); font-size: 14px; margin-left: auto; }
