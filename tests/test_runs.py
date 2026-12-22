@@ -11,7 +11,7 @@ from backend.llm.client import FakeLLMClient
 from test_api import Inline
 from test_graph import JOB_TEXT, _pdf, bad, fake_llm, ok, rev
 
-NODES = ["gap_analyzer", "rewriter", "critic", "finalize", "confirm", "assemble"]
+NODES = ["gap_analyzer", "rewriter", "critic", "finalize", "confirm", "assemble", "rescore"]
 
 
 class Crash(BaseException):
@@ -55,7 +55,7 @@ def test_recover_continues_a_run_cut_off_mid_way(server, sample_resume, sample_j
     restarted = server(llm)
     restarted.recover()
     assert restarted.store.get(run.id).status == "done"
-    assert llm.calls == ["rewriter", "critic"]  # parser, job analyst, gap analyzer weren't rerun
+    assert llm.calls == ["rewriter", "critic", "gap_analyzer"]  # upstream not rerun; last: rescore
     assert nodes(restarted, run.id)[2:] == NODES  # each node's event once
 
 
@@ -80,7 +80,7 @@ def test_recover_applies_an_answer_saved_before_the_crash(server, sample_resume,
     runs = server(paused_llm(sample_resume, sample_job))
     run_id = start(runs)
     runs.store.claim_for_answer(run_id, {"rw0": True})  # claimed, then the process died
-    restarted = server(FakeLLMClient({}))
+    restarted = server(fake_llm(sample_resume, sample_job))  # the final rescore calls it
     restarted.recover()
     assert restarted.store.get(run_id).status == "done"
     bullet = restarted.assembled(run_id).resume.experience[1].bullet_points[0].text

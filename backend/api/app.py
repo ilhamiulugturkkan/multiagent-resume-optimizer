@@ -70,6 +70,7 @@ class RunView(BaseModel):
     tokens: Tokens
     pending: list[dict] | None = None  # only while awaiting_confirmation
     draft: dict | None = None  # the resume to review them in, same condition
+    report: dict | None = None  # once done: score before and after, changes, refusals
     error: str | None = None
 
 
@@ -201,6 +202,9 @@ def create_app(settings: Settings | None = None, runs: RunManager | None = None,
 
     def view(run: Run) -> RunView:
         tokens = tokens_of(run)
+        if run.status == "done":
+            return RunView(run_id=run.id, status=run.status, tokens=tokens,
+                           report=app.state.manager.report(run.id))
         if run.status != "awaiting_confirmation":
             return RunView(run_id=run.id, status=run.status, tokens=tokens, error=run.error)
         runs = app.state.manager

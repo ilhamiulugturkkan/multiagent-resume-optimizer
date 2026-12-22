@@ -52,6 +52,7 @@ export function deriveScene(events: ProgressEvent[], status: RunStatus): Scene {
     a.you = waitsForYou ? "working" : "done";
     if (!waitsForYou) a.assembler = seen("assemble") ? "done" : "working";
   }
+  if (seen("assemble") && !seen("rescore")) a.gap = "working"; // scores the finished resume
 
   if (status === "done") for (const k of Object.keys(a) as AgentId[]) a[k] = "done";
   if (status === "failed") for (const k of Object.keys(a) as AgentId[]) if (a[k] === "working") a[k] = "failed";
@@ -84,6 +85,7 @@ export function transfersFor(e: ProgressEvent, events: ProgressEvent[]): LinkId[
     case "finalize": return num(e, "pending") > 0 ? ["critic-you"] : ["critic-you", "you-assembler"];
     case "confirm": return ["you-assembler"];
     case "assemble": return ["assembler-output"];
+    case "rescore": return [];
   }
 }
 
@@ -123,7 +125,13 @@ function lineFor(e: ProgressEvent, events: ProgressEvent[]): Line | null {
     case "confirm":
       return { speaker: "assembler", text: `Thanks. ${num(e, "approved")} approved, ${num(e, "rejected")} kept as you wrote ${num(e, "rejected") === 1 ? "it" : "them"}. Building your resume now.` };
     case "assemble":
-      return { speaker: "assembler", text: "Done. Bullets and sections are reordered for this job. Your resume is ready to download." };
+      return { speaker: "assembler", text: "Built. Bullets and sections are reordered for this job. Gap Analyzer, score the final version." };
+    case "rescore": {
+      const before = num(events.find((x) => x.node === "gap_analyzer"), "score"), after = num(e, "score");
+      return { speaker: "gap", text: after === before
+        ? `Final score: ${after}/100, the same as before. The rewrites read better but didn't change which requirements you meet. Full report below.`
+        : `Final score: ${before} → ${after}/100. The full report is below: what changed, and what's still missing.` };
+    }
   }
 }
 
