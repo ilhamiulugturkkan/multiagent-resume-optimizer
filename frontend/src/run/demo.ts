@@ -1,7 +1,9 @@
 // A scripted run for the landing page and the design preview: no sign-in, no API calls.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { spentOn } from "./derive";
-import type { DraftResume, Node, PendingRewrite, ProgressEvent, RunSnapshot, RunStatus, RunTokens } from "./types";
+import type {
+  DraftResume, Node, PendingRewrite, ProgressEvent, RunReport, RunSnapshot, RunStatus, RunTokens,
+} from "./types";
 
 type Step = { wait: number; node: Node; data: Record<string, unknown> };
 
@@ -23,10 +25,10 @@ function totalOf(events: ProgressEvent[]): RunTokens {
 const UNTIL_REVIEW: Step[] = [
   { wait: 2600, node: "parser", data: { bullets: 14, ...spend("fast", 5200, 1900) } },
   { wait: 1400, node: "job_analyst", data: { requirements: 9, title: "Data Analyst", ...spend("fast", 2100, 600) } },
-  { wait: 3200, node: "gap_analyzer", data: { score: 58, matched: 5, weak: 4, missing: 2, ...spend("strong", 7400, 2300) } },
-  { wait: 3400, node: "rewriter", data: { drafted: 5, ...spend("strong", 8800, 2100) } },
+  { wait: 3200, node: "gap_analyzer", data: { score: 55, matched: 5, weak: 4, missing: 2, ...spend("strong", 7400, 2300) } },
+  { wait: 3400, node: "rewriter", data: { drafted: 6, ...spend("strong", 8800, 2100) } },
   { wait: 2800, node: "critic", data: { pass: 1, flagged: 3, ...spend("strong", 9600, 1400) } },
-  { wait: 2600, node: "revise", data: { revised: 3, ...spend("strong", 4100, 900) } },
+  { wait: 2600, node: "revise", data: { revised: 2, withdrawn: 1, ...spend("strong", 4100, 900) } },
   { wait: 2600, node: "critic", data: { pass: 2, flagged: 2, ...spend("strong", 6200, 1000) } },
   { wait: 2400, node: "revise", data: { revised: 2, ...spend("strong", 3500, 700) } },
   { wait: 2600, node: "critic", data: { pass: 3, flagged: 2, ...spend("strong", 5800, 900) } },
@@ -93,12 +95,48 @@ export const DEMO_DRAFT: DraftResume = {
   ],
 };
 
+// Hard skills: must-haves weigh 2, nice-to-haves 1; partly met counts half. 6/11 before.
+function demoReport(decisions: Record<string, boolean>): RunReport {
+  const sql = decisions.rw1;
+  const req = (text: string, kind: "hard" | "soft", must: boolean, before: RunReport["requirements"][number]["before"],
+               after = before, why: string[] = []) => ({ text, kind, must, before, after, why });
+  return {
+    score_before: 55,
+    score_after: sql ? 64 : 55,
+    requirements: [
+      req("Python", "hard", true, "matched", "matched", ["Built a Python churn model that flagged at-risk accounts every week"]),
+      req("SQL", "hard", true, "weak", sql ? "matched" : "weak", sql
+        ? ["Cut weekly reporting cost 10% by automating SQL reports"]
+        : ["SQL is listed in Skills, but no bullet shows you using it"]),
+      req("Tableau or another BI tool", "hard", true, "missing"),
+      req("Statistics", "hard", true, "matched", "matched", ["Analyzed survey data from 2,000 respondents in R"]),
+      req("R", "hard", false, "matched", "matched", ["Analyzed survey data from 2,000 respondents in R"]),
+      req("A/B testing", "hard", false, "missing"),
+      req("Airflow", "hard", false, "missing"),
+      req("Communicate results to stakeholders", "soft", true, "matched", "matched", ["Presented findings to the operations team every sprint"]),
+      req("Teamwork", "soft", false, "weak", "weak", ["Helped with a dashboard for the 12 lab members"]),
+    ],
+    changes: [
+      { before: ["Made a churn model in Python, it flagged at-risk accounts weekly"], after: "Built a Python churn model that flagged at-risk accounts every week", how: "auto", for: ["Python"] },
+      { before: ["Used R to analyze survey data from 2,000 respondents"], after: "Analyzed survey data from 2,000 respondents in R", how: "auto", for: ["Statistics", "R"] },
+      { before: ["Course recommender using collaborative filtering (Python, pandas)"], after: "Recommended courses with collaborative filtering in Python and pandas", how: "auto", for: ["Python"] },
+      ...DEMO_PENDING.filter((p) => decisions[p.rewrite_id]).map((p) =>
+        ({ before: p.sources, after: p.new_text, how: "approved" as const, for: p.rewrite_id === "rw1" ? ["SQL"] : ["Tableau or another BI tool"] })),
+    ],
+    declined: DEMO_PENDING.filter((p) => !decisions[p.rewrite_id]).map((p) => ({ before: p.sources, rewrite: p.new_text, why: p.why })),
+    withdrawn: [{ before: ["Presented findings to the operations team every sprint"],
+                  rewrite: "Presented findings to company executives every sprint", why: ['adds a fact: "company executives"'] }],
+    dropped: 0,
+  };
+}
+
 type Options = { loop?: boolean; autoDecide?: boolean };
 
 export function useDemoRun({ loop = false, autoDecide = false }: Options = {}) {
   const [events, setEvents] = useState<ProgressEvent[]>([]);
   const [status, setStatus] = useState<RunStatus>("running");
   const [round, setRound] = useState(0);
+  const [report, setReport] = useState<RunReport | null>(null);
   const timers = useRef<number[]>([]);
 
   const later = (ms: number, fn: () => void) => { timers.current.push(window.setTimeout(fn, ms)); };
@@ -109,6 +147,7 @@ export function useDemoRun({ loop = false, autoDecide = false }: Options = {}) {
   const restart = useCallback(() => {
     clear();
     setEvents([]);
+    setReport(null);
     setStatus("running");
     setRound((r) => r + 1);
   }, []);
@@ -117,9 +156,11 @@ export function useDemoRun({ loop = false, autoDecide = false }: Options = {}) {
     const approved = Object.values(decisions).filter(Boolean).length;
     setStatus("running");
     later(900, () => push("confirm", { approved, rejected: Object.keys(decisions).length - approved }));
+    const r = demoReport(decisions);
     later(3600, () => push("assemble", {}));
-    later(4100, () => setStatus("done"));
-    if (loop) later(10000, restart);
+    later(6200, () => push("rescore", { score: r.score_after, ...spend("strong", 6900, 2100) }));
+    later(6700, () => { setReport(r); setStatus("done"); });
+    if (loop) later(12500, restart);
   }, [loop, restart]);
 
   useEffect(() => {
@@ -138,6 +179,7 @@ export function useDemoRun({ loop = false, autoDecide = false }: Options = {}) {
     pending: status === "awaiting_confirmation" ? DEMO_PENDING : null,
     draft: status === "awaiting_confirmation" ? DEMO_DRAFT : null,
     tokens: totalOf(events),
+    report: status === "done" ? report : null,
     error: null,
   };
   return { snapshot, decide, restart };

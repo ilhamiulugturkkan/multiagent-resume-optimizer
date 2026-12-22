@@ -6,7 +6,7 @@ from backend.llm.client import Spend
 # The LLM agents each node calls. A node not listed makes no LLM calls.
 NODE_AGENTS = {"parser": ("resume_ocr_cleanup", "resume_parser"), "job_analyst": ("job_analyst",),
                "gap_analyzer": ("gap_analyzer",), "rewriter": ("rewriter",),
-               "critic": ("critic",), "revise": ("rewriter_revise",)}
+               "critic": ("critic",), "revise": ("rewriter_revise",), "rescore": ("gap_analyzer",)}
 
 
 def describe(node: str, u: dict) -> str:
@@ -39,6 +39,8 @@ def describe(node: str, u: dict) -> str:
     if node == "assemble":
         order = [s for s in u["assembled"].sections if s in ("education", "experience")]
         return f"final resume reordered; {order[0]} before {order[1]}"
+    if node == "rescore":
+        return f"final score {u['gap_final'].match_score}"
     return ""
 
 
@@ -66,6 +68,8 @@ def summarize(node: str, u: dict) -> dict:
     if node == "confirm":
         d = u.get("decisions", {})
         return {"approved": sum(d.values()), "rejected": len(d) - sum(d.values())}
+    if node == "rescore":
+        return {"score": u["gap_final"].match_score}
     return {}
 
 

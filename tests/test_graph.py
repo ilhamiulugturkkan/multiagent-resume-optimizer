@@ -6,6 +6,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 
 from backend.agents.critic import MAX_PASSES
+from backend.assembly.report import run_report
 from backend.graph.pipeline import PipelineContext, build_graph, checkpoint_serde
 from backend.llm.client import FakeLLMClient
 from backend.schemas import (
@@ -84,7 +85,7 @@ def pipeline(sample_resume, sample_job):
 def test_graph_runs_every_agent_and_fills_the_state(pipeline):
     state, llm = pipeline(critic=[ok("rw0")])
     assert sorted(llm.calls[:2]) == ["job_analyst", "resume_parser"]  # parallel: any order
-    assert llm.calls[2:] == [*UPSTREAM, "critic"]
+    assert llm.calls[2:] == [*UPSTREAM, "critic", "gap_analyzer"]  # last: the final resume rescored
     assert state["resume"].experience[1].bullet_points[0].id == "exp1-b0"
     assert state["job"].must_have_skills[1].id == "must_hard1"
     assert state["gap"].matched_bullet_points
@@ -95,7 +96,7 @@ def test_graph_runs_every_agent_and_fills_the_state(pipeline):
 def test_flagged_rewrite_is_revised_and_reviewed_again(pipeline):
     state, llm = pipeline(critic=[bad("rw0", "for the finance team"), ok("rw0")],
                           revise=[rev("Wrote SQL reports")])
-    assert llm.calls[2:] == [*UPSTREAM, "critic", "rewriter_revise", "critic"]
+    assert llm.calls[2:] == [*UPSTREAM, "critic", "rewriter_revise", "critic", "gap_analyzer"]
     assert state["rewrites"].rewritten_bullets[0].new_text == "Wrote SQL reports"
     assert [r.verdict for r in state["reports"]] == ["revise", "pass"]  # reducer kept both
 
@@ -111,8 +112,12 @@ def test_still_flagged_after_last_pass_needs_confirmation(pipeline):
 
 def test_given_up_rewrite_is_withdrawn(pipeline):
     state, llm = pipeline(critic=[bad("rw0", "for the finance team")], revise=[rev()])
-    assert llm.calls[2:] == [*UPSTREAM, "critic", "rewriter_revise"]  # 2nd pass: nothing to review
+    # 2nd pass: nothing to review; nothing applied, so no rescore either
+    assert llm.calls[2:] == [*UPSTREAM, "critic", "rewriter_revise"]
     assert state["rewrites"].all_rewrites() == [] and state["withdrawn"] == ["rw0"]
+    (r,) = state["refused"]  # kept for the report, with the critic's reason
+    assert r["new_text"] == "Wrote SQL reports for the finance team" and r["issues"][0]["words"] == "for the finance team"
+    assert state["gap_final"] == state["gap"]
 
 
 # ---- checkpointing ----
@@ -139,7 +144,7 @@ def test_resume_after_crash_skips_finished_nodes(sample_resume, sample_job):
     assert graph.get_state(config).next == ("review",)  # stopped inside the review subgraph
 
     state = graph.invoke(None, config, context=ctx)  # None: no new input, continue
-    assert llm.calls[2:] == [*UPSTREAM, "critic (crashed)", "critic"]  # nothing upstream re-ran
+    assert llm.calls[2:] == [*UPSTREAM, "critic (crashed)", "critic", "gap_analyzer"]  # nothing upstream re-ran
     assert [rb.id for rb in state["rewrites"].rewritten_bullets] == ["rw0"]
 
 
@@ -151,7 +156,7 @@ def test_state_history_has_one_checkpoint_per_superstep(sample_resume, sample_jo
 
     nexts = [tuple(sorted(snap.next)) for snap in graph.get_state_history(config)][::-1]
     assert nexts == [("__start__",), ("job_analyst", "parser"), ("gap_analyzer",),
-                     ("rewriter",), ("review",), ("confirm",), ("assemble",), ()]  # subgraph = one step
+                     ("rewriter",), ("review",), ("confirm",), ("assemble",), ("rescore",), ()]  # subgraph = one step
 
 
 def test_threads_are_separate_runs(sample_resume, sample_job):
@@ -203,11 +208,12 @@ def test_pending_rewrite_pauses_the_run_with_what_the_user_needs(paused):
                     "sources": ["Wrote SQL reports"], "why": ['critic, fabrication: "SQL"']}
 
 
-def test_approved_rewrite_is_accepted_without_new_llm_calls(paused):
+def test_approved_rewrite_is_accepted_and_only_the_final_score_calls_the_llm(paused):
     _, graph, config, llm, resume = paused
     calls = len(llm.calls)
     state = resume({"decisions": {"rw0": True}})
-    assert llm.calls[calls:] == []
+    assert llm.calls[calls:] == ["gap_analyzer"]
+    assert state["asked"][0]["rewrite_id"] == "rw0"  # kept for the report
     assert [rb.id for rb in state["rewrites"].rewritten_bullets] == ["rw0"]
     assert state["rewrites"].needs_confirmation == [] and state["decisions"] == {"rw0": True}
     assert graph.get_state(config).next == ()
@@ -253,3 +259,52 @@ def test_token_meter_charges_each_critic_pass_only_what_it_added():
     llm.call("critic", "", "", None)
     assert meter.take("critic")["input"] == 100  # the second pass, not both
     assert meter.take("finalize") is None and meter.rest()["input"] == 0
+
+
+# ---- end-of-run report ----
+
+def test_auto_applied_rewrite_is_listed_with_the_requirement_it_targets(pipeline):
+    state, _ = pipeline(critic=[ok("rw0")])
+    r = run_report(state)
+    (c,) = r["changes"]
+    assert c["how"] == "auto" and c["after"] == "Wrote SQL reports for the finance team"
+    assert c["before"] == ["Wrote SQL reports"] and len(c["for"]) == 1
+    assert r["declined"] == [] and r["withdrawn"] == [] and r["dropped"] == 0
+
+
+def test_scores_and_each_requirement_before_and_after(pipeline):
+    state, _ = pipeline(critic=[ok("rw0")])
+    r = run_report(state)
+    assert r["score_before"] == state["gap"].match_score
+    assert r["score_after"] == state["gap_final"].match_score
+    by_status = {q["text"]: q["after"] for q in r["requirements"]}
+    assert sorted(by_status.values()) == ["matched", "missing", "missing", "weak"]
+    matched = next(q for q in r["requirements"] if q["after"] == "matched")
+    assert matched["must"] and matched["why"]  # the evidence behind it
+    assert all(q["why"] == [] for q in r["requirements"] if q["after"] == "missing")
+
+
+def test_rewrite_the_critic_gave_up_on_is_withdrawn_with_its_reason(pipeline):
+    state, _ = pipeline(critic=[bad("rw0", "for the finance team")], revise=[rev()])
+    r = run_report(state)
+    (w,) = r["withdrawn"]
+    assert w["before"] == ["Wrote SQL reports"] and w["why"] == ['adds a fact: "for the finance team"']
+    assert r["changes"] == [] and r["score_after"] == r["score_before"]  # nothing applied
+
+
+def test_approved_rewrite_shows_as_approved(paused):
+    r = run_report(paused[4]({"decisions": {"rw0": True}}))
+    assert [c["how"] for c in r["changes"]] == ["approved"] and r["declined"] == []
+
+
+def test_declined_rewrite_keeps_the_original_and_the_critic_reason(paused):
+    r = run_report(paused[4]({"decisions": {"rw0": False}}))
+    (d,) = r["declined"]
+    assert d["before"] == ["Wrote SQL reports"] and d["rewrite"] == "Wrote SQL reports for the team"
+    assert d["why"] and r["changes"] == []
+
+
+def test_run_finished_before_the_rescore_step_has_no_after_score(pipeline):
+    state, _ = pipeline(critic=[ok("rw0")])
+    del state["gap_final"]
+    assert run_report(state)["score_after"] is None

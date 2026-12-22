@@ -9,6 +9,7 @@ from langgraph.types import Command
 from backend.api.logs import run_id as log_run_id
 from backend.api.store import Run, RunStore
 from backend.assembly.draft import draft_view
+from backend.assembly.report import run_report
 from backend.agents.job_analyst import JobPostingInputError
 from backend.graph.pipeline import PipelineContext
 from backend.graph.progress import TokenMeter, describe, summarize
@@ -58,6 +59,10 @@ class RunManager:
         """The resume as it stands at the pause: accepted rewrites in, pending ones marked."""
         values = self.graph.get_state(self._config(run_id)).values
         return draft_view(values["resume"], values["rewrites"])
+
+    def report(self, run_id: str) -> dict:
+        """What a finished run did: scores, changes, refusals, decisions."""
+        return run_report(self.graph.get_state(self._config(run_id)).values)
 
     def assembled(self, run_id: str) -> AssembledResume:
         return self.graph.get_state(self._config(run_id)).values["assembled"]
@@ -124,7 +129,8 @@ class RunManager:
         token = log_run_id.set(run_id)  # every log line from this run carries its id
         meter = None
         try:
-            # A new client per call: its token ceiling is the budget. Resuming makes no LLM calls.
+            # A new client per call: its token ceiling is the budget. After the decisions, only the
+            # final rescore calls the LLM.
             context = PipelineContext(llm=self.llm_factory())
             meter = TokenMeter(context.llm)
             # subgraphs=True also streams the nodes inside the review subgraph

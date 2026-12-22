@@ -254,7 +254,7 @@ a:hover { color: var(--brick); }
 .status--done { background: var(--forest); }
 .status--failed { background: var(--brick-dark); }
 
-.result { margin-top: 40px; max-width: 720px; }
+.result { margin-top: 40px; max-width: 860px; }
 
 /* ---- review: the resume as paper ---- */
 
@@ -466,3 +466,58 @@ a:hover { color: var(--brick); }
 .result__confirm { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
 .result__yes { color: var(--brick); font-weight: 500; }
 .recent { margin: 8px 0 28px; }
+
+/* ---- run report ---- */
+
+.report { margin-top: 32px; max-width: 860px; }
+.report__h {
+  margin: 30px 0 12px; font-family: var(--pixel); font-size: 24px; font-weight: 400;
+  display: flex; align-items: center; gap: 10px;
+}
+.report__h:first-of-type { margin-top: 8px; }
+.report__scores { display: grid; gap: 10px; max-width: 560px; }
+.score { display: grid; grid-template-columns: 70px 1fr 44px; align-items: center; gap: 14px; }
+.score__label { font-family: var(--pixel); font-size: 18px; letter-spacing: 1px; color: var(--stone); }
+.score__track { height: 18px; background: var(--cream); box-shadow: 0 0 0 var(--px) var(--ink); }
+.score__fill { display: block; height: 100%; background: var(--shade); }
+.score--after .score__fill { background: var(--forest); }
+.score--after .score__label { color: var(--forest); }
+.score__value { font-family: var(--pixel); font-size: 28px; line-height: 1; text-align: right; }
+.report__verdict { margin: 22px 0 8px; line-height: 1.55; }
+.report__how { margin: 0; font-size: 13px; line-height: 1.55; color: var(--stone); }
+
+.report__groups { display: grid; gap: 18px; }
+.req-group { padding: 12px 16px 14px; background: var(--panel); border-left: calc(2 * var(--px)) solid var(--shade); }
+.req-group--matched { border-left-color: var(--forest); }
+.req-group--weak { border-left-color: var(--mustard); }
+.req-group--missing { border-left-color: var(--brick); }
+.req-group__title { margin: 0 0 8px; font-family: var(--pixel); font-size: 21px; font-weight: 400; }
+.req-group__n {
+  display: inline-block; min-width: 26px; padding: 0 6px; text-align: center;
+  font-family: var(--pixel); font-size: 17px; background: var(--ink); color: var(--cream);
+}
+.req-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 10px; }
+.req__head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
+.req__text { font-weight: 500; }
+.req__tags { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+.req__tags .tag { font-size: 15px; padding: 0 6px; background: var(--stone); }
+.req__tags .tag--must { background: var(--ink); }
+.req__tags .tag--soft { background: var(--shade); color: var(--ink); }
+.req__tags .tag--up { background: var(--forest); }
+.req__why { margin: 4px 0 0; padding-left: 18px; font-size: 13px; line-height: 1.5; color: #5a4c3d; }
+
+.changes { margin: 0; padding: 0; list-style: none; display: grid; gap: 14px; }
+.change { padding: 12px 16px; background: var(--panel); display: grid; gap: 6px; justify-items: start; }
+.change p { margin: 0; line-height: 1.5; }
+.change .tag { font-size: 15px; padding: 0 6px; background: var(--forest); }
+.change .tag--you { background: var(--mustard-dark); }
+.change .tag--no { background: var(--brick); }
+.change__k {
+  display: inline-block; width: 54px; font-family: var(--pixel); font-size: 16px; letter-spacing: 1px; color: var(--stone);
+}
+.change__was { color: var(--stone); }
+.change__was s { text-decoration-thickness: 1px; }
+.change__now .change__k { color: var(--forest); }
+.change__for { font-size: 13px; color: var(--stone); }
+.report__dropped { margin-top: 18px; }
+.req-group__note { margin-top: 10px; font-size: 13px; }

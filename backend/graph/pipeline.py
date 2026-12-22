@@ -81,7 +81,11 @@ def revise_node(state: PipelineState, runtime: Runtime[PipelineContext]):
                             state["resume"], state["job"], runtime.context.llm)
     rewrites, revised, withdrawn = apply_revisions(
         state["rewrites"], draft, set(open_issues), state["resume"], state["job"])
-    return {"rewrites": rewrites, "withdrawn": sorted(withdrawn),
+    refused = [{"rewrite_id": i, "new_text": current[i].new_text,
+                "source_bullet_ids": current[i].source_bullet_ids,
+                "issues": [{"type": x.type, "words": x.words} for x in open_issues[i]]}
+               for i in sorted(withdrawn)]
+    return {"rewrites": rewrites, "withdrawn": sorted(withdrawn), "refused": refused,
             "open_issues": {i: v for i, v in open_issues.items() if i not in withdrawn},
             "to_review": sorted(revised | set(state["unjudged"]))}
 
@@ -110,14 +114,15 @@ def confirm_node(state: PipelineState):
     # Pauses the run here. On resume the node starts over and interrupt() returns the answer:
     # Command(resume={"decisions": {rewrite_id: bool}}). The envelope keeps the dict non-empty;
     # LangGraph reads an empty dict as a map of interrupt ids, not as an answer.
-    answer = interrupt({"pending": [pending_view(p, sources) for p in result.needs_confirmation]})
+    asked = [pending_view(p, sources) for p in result.needs_confirmation]
+    answer = interrupt({"pending": asked})
     chosen = answer.get("decisions") if isinstance(answer, dict) else None
     chosen = chosen if isinstance(chosen, dict) else {}
     decisions = {p.rewrite.id: chosen.get(p.rewrite.id) is True  # unanswered = rejected
                  for p in result.needs_confirmation}
     approved = [p.rewrite for p in result.needs_confirmation if decisions[p.rewrite.id]]
     return {"rewrites": RewriteResult(rewritten_bullets=result.rewritten_bullets + approved),
-            "decisions": decisions}
+            "decisions": decisions, "asked": asked}
 
 
 # ---- final assembly ----
@@ -127,6 +132,13 @@ def assemble_node(state: PipelineState):
     final = state["rewrites"].rewritten_bullets  # after confirm: accepted + approved
     resume = reorder(apply_rewrites(state["resume"], final), state["job"], state["gap"], final)
     return {"assembled": AssembledResume(resume=resume, sections=section_order(resume))}
+
+
+def rescore_node(state: PipelineState, runtime: Runtime[PipelineContext]):
+    """Score the resume the user downloads. Nothing applied: same resume, same score, no call."""
+    if not state["rewrites"].rewritten_bullets:
+        return {"gap_final": state["gap"]}
+    return {"gap_final": analyze_gaps(state["assembled"].resume, state["job"], runtime.context.llm)}
 
 
 def build_review_graph():
@@ -153,6 +165,7 @@ def build_graph(checkpointer: BaseCheckpointSaver | None = None):
     g.add_node("review", build_review_graph())  # a subgraph is added like any node
     g.add_node("confirm", confirm_node)
     g.add_node("assemble", assemble_node)
+    g.add_node("rescore", rescore_node)
 
     g.add_edge(START, "parser")  # two edges from START: both run in parallel
     g.add_edge(START, "job_analyst")
@@ -161,5 +174,6 @@ def build_graph(checkpointer: BaseCheckpointSaver | None = None):
     g.add_edge("rewriter", "review")
     g.add_edge("review", "confirm")
     g.add_edge("confirm", "assemble")
-    g.add_edge("assemble", END)
+    g.add_edge("assemble", "rescore")
+    g.add_edge("rescore", END)
     return g.compile(checkpointer=checkpointer)

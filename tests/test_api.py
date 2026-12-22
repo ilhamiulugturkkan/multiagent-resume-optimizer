@@ -102,7 +102,7 @@ def test_run_with_nothing_pending_finishes_and_downloads(sample_resume, sample_j
     run_id = start(client).json()["run_id"]
     assert client.get(f"/runs/{run_id}", headers=ALICE).json() == {
         "run_id": run_id, "status": "done", "pending": None, "draft": None, "error": None,
-        "tokens": NO_TOKENS}
+        "tokens": NO_TOKENS, "report": client.get(f"/runs/{run_id}", headers=ALICE).json()["report"]}
     r = client.get(f"/runs/{run_id}/resume.docx", headers=ALICE)
     assert r.status_code == 200 and r.headers["content-type"].startswith("application/vnd")
     assert "Wrote SQL reports for the finance team" in docx_text(r.content)
@@ -188,7 +188,7 @@ def test_internal_errors_are_not_shown_to_the_user(client_for):
     client = client_for(FakeLLMClient({}))  # every agent call raises KeyError
     body = client.get(f"/runs/{start(client).json()['run_id']}", headers=ALICE).json()
     assert body == {"run_id": body["run_id"], "status": "failed", "pending": None,
-                    "draft": None, "error": GENERIC_ERROR, "tokens": NO_TOKENS}
+                    "draft": None, "error": GENERIC_ERROR, "tokens": NO_TOKENS, "report": None}
 
 
 # ---- progress stream (SSE) ----
@@ -213,8 +213,8 @@ def test_stream_replays_progress_then_ends_with_the_status(sample_resume, sample
     assert [e[1] for e in progress] == [str(i) for i in range(len(progress))]
     nodes = [e[2]["node"] for e in progress]
     assert set(nodes[:2]) == {"parser", "job_analyst"}  # parallel: either order
-    assert nodes[2:] == ["gap_analyzer", "rewriter", "critic", "finalize", "confirm", "assemble"]
-    assert progress[-1][2]["message"].startswith("final resume reordered")
+    assert nodes[2:] == ["gap_analyzer", "rewriter", "critic", "finalize", "confirm", "assemble", "rescore"]
+    assert progress[-1][2]["message"].startswith("final score")
     data = {e[2]["node"]: {k: v for k, v in e[2]["data"].items() if k != "tokens"} for e in progress}
     assert data["gap_analyzer"]["score"] >= 0 and data["rewriter"] == {"drafted": 1, "dropped": 0}
     assert data["critic"] == {"pass": 1, "flagged": 0, "unjudged": 0}
@@ -231,7 +231,7 @@ def test_stream_stops_at_the_pause_and_resumes_after_the_answer(paused_client):
     client.post(f"/runs/{run_id}/decisions", json={"decisions": {"rw0": True}}, headers=ALICE)
     # what a reconnecting browser does: only the events after the last one it saw
     rest = stream(client, run_id, headers={**ALICE, "Last-Event-ID": last_id})
-    assert [e[2].get("node") for e in rest[:-1]] == ["confirm", "assemble"]
+    assert [e[2].get("node") for e in rest[:-1]] == ["confirm", "assemble", "rescore"]
     assert rest[0][1] == str(int(last_id) + 1) and rest[-1][2]["status"] == "done"
 
 
@@ -250,7 +250,7 @@ def test_stream_waits_for_a_run_still_executing(sample_resume, sample_job, monke
         run_id = start(client).json()["run_id"]
         threading.Timer(0.2, gate.set).start()
         events = stream(client, run_id)
-    assert len(events) == 9 and events[-1][2]["status"] == "done"
+    assert len(events) == 10 and events[-1][2]["status"] == "done"
 
 
 def test_another_users_stream_looks_missing(paused_client):

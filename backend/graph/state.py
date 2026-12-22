@@ -23,7 +23,11 @@ class PipelineState(TypedDict, total=False):
     unjudged: list[str]  # ids the last pass gave no usable verdict
     reports: Annotated[list[CritiqueReport], operator.add]  # one per pass, appended
     withdrawn: Annotated[list[str], operator.add]  # rewrites the reviser gave up on
+    # the same, with their text and the critic's issues, for the final report (plain dicts)
+    refused: Annotated[list[dict], operator.add]
     # confirmation
     decisions: dict[str, bool]  # pending rewrite id -> approved by the user
+    asked: list[dict]  # what the user was shown at the pause; keeps declined rewrites' text
     # final assembly
     assembled: AssembledResume  # final rewrites applied, reordered, with section order
+    gap_final: GapReport  # the assembled resume scored again: the score after the run

@@ -13,6 +13,7 @@ Give it a resume and a job description. It returns a tailored resume that matche
 5. **Critic** checks every rewrite for invented claims, ATS-unfriendly formatting, and keyword stuffing. Flagged rewrites go back to the rewriter, for up to 3 critic passes.
 6. **Confirm:** a rewrite that is still flagged after the last pass is not applied silently. The run pauses and asks the user to approve or reject it.
 7. **Assemble** applies the approved rewrites, reorders bullets and sections for the job, and renders a DOCX.
+8. **Rescore:** the gap analyzer scores the final resume again. The run ends with a report: the score before and after, which requirements are met, partly met, or missing and why, every change (applied automatically or approved by the user), and every rewrite that was declined or refused by the critic.
 
 **The one rule:** the rewriter may rephrase, reorder, and tighten. It may never add a skill, tool, metric, title, or date that isn't in the source resume.
 
@@ -33,7 +34,11 @@ flowchart LR
     U -- yes, user decides --> S[Assemble]
     U -- no --> S
     S --> D[DOCX]
+    S -. final resume .-> G
+    G -. rescore .-> X[Run report]
 ```
+
+The dashed path is the last step: the gap analyzer scores the finished resume with the same rules as the first pass, so the before and after scores are comparable. When no rewrite was applied it skips the LLM call and reuses the first score.
 
 Agents never copy text between each other. They point at it by id. Code assigns ids after each agent returns (`exp0-b1`, `skill3`, `must2`, `rw0`), and code verifies every id an LLM later cites. That check is what makes the no-fabrication rule enforceable.
 
@@ -46,7 +51,7 @@ A run takes a minute or more, so the API starts it in the background and returns
 | Method | Path | What it does |
 |---|---|---|
 | `POST` | `/runs` | Upload a resume PDF and a job description; starts a run |
-| `GET` | `/runs/{id}` | Status, tokens spent and their cost; while it waits, the flagged rewrites and the draft resume to review them in |
+| `GET` | `/runs/{id}` | Status, tokens spent and their cost; while it waits, the flagged rewrites and the draft resume to review them in; once done, the run report |
 | `GET` | `/runs/{id}/events` | Live progress as Server-Sent Events, each with its numbers (scores, counts, tokens); a dropped connection resumes with `Last-Event-ID` |
 | `POST` | `/runs/{id}/decisions` | Approve or reject the flagged rewrites; the run continues |
 | `GET` | `/runs/{id}/resume.docx` | Download the result |
@@ -162,8 +167,9 @@ npm run dev                        # http://localhost:5173
 | Page | What it shows |
 |---|---|
 | `/runs/demo` | A scripted sample run: no sign-in, no API calls. Stops at the review for your decisions |
-| `/runs/demo?auto` | The same sample, making its own decisions and playing through to the result. Good for showing the app to someone |
+| `/runs/demo?auto` | The same sample, making its own decisions and playing through to the result and the run report. Good for showing the app to someone |
 | `/new` | Sign in, then your recent runs and the form to start a new one |
+| `/runs/<id>` | One of your runs, live: the workshop, the review when it needs your decisions, then the download and the run report (score before and after, requirements met, partly met or missing, every change, refusals and your decisions) |
 
 ## Privacy
 

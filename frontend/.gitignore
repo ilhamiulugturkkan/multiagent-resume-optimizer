@@ -1,3 +1,7 @@
 node_modules/
 dist/
 .env.local
+# tsc output: Vite compiles the TS itself (use npm run typecheck, which writes nothing)
+src/**/*.js
+vite.config.js
+*.tsbuildinfo
