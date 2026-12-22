@@ -283,3 +283,20 @@ def test_fake_returns_listed_responses_in_order():
     assert [fake.call("x", "s", "u", Answer).value for _ in range(2)] == [1, 2]
     assert fake.calls == ["x", "x"]
 
+
+
+def test_spend_is_kept_per_agent_with_its_cost(make_client):
+    c = make_client(_reply(tin=1_000_000, tout=100_000), _reply(tin=10, tout=5), token_ceiling=10**7)
+    _call(c, agent_name="critic", tier="strong")
+    _call(c, agent_name="parser")
+    critic = c.spent["critic"]
+    assert (critic.input_tokens, critic.output_tokens) == (1_000_000, 100_000)
+    assert critic.cost_usd == pytest.approx(2.0 + 1.0)  # strong: $2 in, $10 out per million
+    assert c.spent["parser"].input_tokens == 10
+
+
+def test_an_unusable_reply_is_still_counted(make_client):
+    # it was billed even though it had no output we could use
+    c = make_client(_reply(parsed=None, tin=40, tout=2), _reply(tin=10, tout=5))
+    _call(c)
+    assert c.tokens_used == 57 and c.spent["a"].output_tokens == 7

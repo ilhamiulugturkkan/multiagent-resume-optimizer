@@ -2,7 +2,7 @@
 
 Give it a resume and a job description. It returns a tailored resume that matches the job better, and it never adds a fact that isn't already in your resume.
 
-> **Status:** the pipeline and the API are done and tested. Deployment to AWS is in progress; the web frontend comes next. The live demo link will be added here.
+> **Status:** the pipeline, the API and the web app are done and run end to end locally. Deployment comes next; the live demo link will be added here.
 
 ## What it does
 
@@ -46,11 +46,12 @@ A run takes a minute or more, so the API starts it in the background and returns
 | Method | Path | What it does |
 |---|---|---|
 | `POST` | `/runs` | Upload a resume PDF and a job description; starts a run |
-| `GET` | `/runs/{id}` | Status, and the rewrites waiting for a decision |
-| `GET` | `/runs/{id}/events` | Live progress as Server-Sent Events; a dropped connection resumes with `Last-Event-ID` |
+| `GET` | `/runs/{id}` | Status, tokens spent and their cost; while it waits, the flagged rewrites and the draft resume to review them in |
+| `GET` | `/runs/{id}/events` | Live progress as Server-Sent Events, each with its numbers (scores, counts, tokens); a dropped connection resumes with `Last-Event-ID` |
 | `POST` | `/runs/{id}/decisions` | Approve or reject the flagged rewrites; the run continues |
 | `GET` | `/runs/{id}/resume.docx` | Download the result |
 | `DELETE` | `/runs/{id}` | Delete the run and its saved state |
+| `GET` | `/usage` | Runs you have left today |
 | `GET` | `/health`, `/ready` | Liveness and readiness (database reachable) for the load balancer |
 
 Interactive docs are at `/docs` while the server runs.
@@ -76,7 +77,7 @@ Interactive docs are at `/docs` while the server runs.
 - **Data:** Postgres (pipeline checkpoints, runs, usage)
 - **Auth:** Clerk
 - **Infra:** Docker, GitHub Actions; AWS with Terraform (ECS Fargate, RDS, ALB) in progress
-- **Frontend:** planned
+- **Frontend:** React, TypeScript, Vite; pixel art drawn as SVG, no UI library
 
 ## Project structure
 
@@ -90,6 +91,7 @@ backend/
   api/            FastAPI app, auth, runs, storage, logs, settings
   migrations/     Alembic database migrations
   text_extraction.py   PDF text, with OCR for image-only pages
+frontend/         the web app: pages, pixel-art scene, API client
 scripts/          pipeline demo, agent evals, dev token helper
 tests/            pytest suite (SQLite by default, Postgres when available)
 docs/             decisions and design notes
@@ -147,6 +149,21 @@ To call it without a frontend, sign in to your Clerk app once, then create a sho
 ```bash
 python -m scripts.dev_token user_...
 ```
+
+**The web app** needs Node 22 and the API running:
+
+```bash
+cd frontend
+npm install
+cp .env.example .env.local         # Clerk publishable key, API address
+npm run dev                        # http://localhost:5173
+```
+
+| Page | What it shows |
+|---|---|
+| `/runs/demo` | A scripted sample run: no sign-in, no API calls. Stops at the review for your decisions |
+| `/runs/demo?auto` | The same sample, making its own decisions and playing through to the result. Good for showing the app to someone |
+| `/new` | Sign in, then your recent runs and the form to start a new one |
 
 ## Privacy
 

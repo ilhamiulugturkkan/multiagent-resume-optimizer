@@ -12,7 +12,7 @@ import logging
 import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
@@ -35,7 +35,7 @@ from backend.api.settings import Settings
 from backend.api.store import Run, RunStore, Status, sqlalchemy_url
 from backend.assembly.docx_render import render_docx
 from backend.graph.pipeline import build_graph, checkpoint_serde
-from backend.llm.client import LLMClient
+from backend.llm.client import TOKEN_CEILING, LLMClient
 from backend.text_extraction import MAX_FILE_BYTES
 
 logger = logging.getLogger(__name__)
@@ -56,11 +56,36 @@ UPLOAD_FORM = {"requestBody": {"required": True, "content": {"multipart/form-dat
                    "job_description": {"type": "string"}}}}}}}
 
 
+class Tokens(BaseModel):
+    input: int
+    output: int
+    total: int
+    cost_usd: float
+    budget: int  # the ceiling one run may use
+
+
 class RunView(BaseModel):
     run_id: str
     status: Status
+    tokens: Tokens
     pending: list[dict] | None = None  # only while awaiting_confirmation
+    draft: dict | None = None  # the resume to review them in, same condition
     error: str | None = None
+
+
+class RunSummary(BaseModel):
+    """One line in the user's list of runs."""
+    run_id: str
+    status: Status
+    title: str | None  # the job title, once Job Analyst has read the post
+    created_at: datetime
+    expires_at: datetime  # when cleanup deletes it
+    tokens: Tokens
+
+
+class Usage(BaseModel):
+    runs_left: int  # what can still start today: the user's limit or the service's, if lower
+    runs_per_day: int
 
 
 class Decisions(BaseModel):
@@ -169,9 +194,18 @@ def create_app(settings: Settings | None = None, runs: RunManager | None = None,
             raise HTTPException(503, "Not ready.")
         return {"status": "ok"}
 
+    def tokens_of(run: Run) -> Tokens:
+        return Tokens(input=run.input_tokens, output=run.output_tokens,
+                      total=run.input_tokens + run.output_tokens,
+                      cost_usd=round(run.cost_usd, 4), budget=TOKEN_CEILING)
+
     def view(run: Run) -> RunView:
-        pending = app.state.manager.pending(run.id) if run.status == "awaiting_confirmation" else None
-        return RunView(run_id=run.id, status=run.status, pending=pending, error=run.error)
+        tokens = tokens_of(run)
+        if run.status != "awaiting_confirmation":
+            return RunView(run_id=run.id, status=run.status, tokens=tokens, error=run.error)
+        runs = app.state.manager
+        return RunView(run_id=run.id, status=run.status, tokens=tokens, pending=runs.pending(run.id),
+                       draft=runs.draft(run.id), error=run.error)
 
     def fresh_view(run_id: str) -> RunView | None:
         run = app.state.manager.store.get(run_id)
@@ -206,6 +240,26 @@ def create_app(settings: Settings | None = None, runs: RunManager | None = None,
         if full == "all":
             raise HTTPException(429, "The service has reached its daily limit. Try again tomorrow.")
         return view(runs.start(user, pdf, job_description))
+
+    @app.get("/usage", response_model=Usage)
+    def usage(user: str = Depends(current_user), runs: RunManager = Depends(manager)):
+        mine = settings.runs_per_user_per_day - runs.store.runs_used(f"user:{user}")
+        everyone = settings.runs_per_day - runs.store.runs_used("all")
+        return Usage(runs_left=max(0, min(mine, everyone)),
+                     runs_per_day=settings.runs_per_user_per_day)
+
+    @app.get("/runs", response_model=list[RunSummary])
+    def list_runs(user: str = Depends(current_user), runs: RunManager = Depends(manager)):
+        """The user's runs that cleanup hasn't deleted yet, newest first."""
+        since = datetime.now(timezone.utc) - settings.retention  # cleanup runs hourly: hide the stragglers
+        mine = runs.store.owned_since(user, since)
+        titles = runs.store.job_titles([r.id for r in mine])
+        out = []
+        for r in mine:
+            created = r.created_at if r.created_at.tzinfo else r.created_at.replace(tzinfo=timezone.utc)
+            out.append(RunSummary(run_id=r.id, status=r.status, title=titles.get(r.id), created_at=created,
+                                  expires_at=created + settings.retention, tokens=tokens_of(r)))
+        return out
 
     @app.get("/runs/{run_id}", response_model=RunView)
     def get_run(run: Run = Depends(owned_run)):

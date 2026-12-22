@@ -241,3 +241,15 @@ def test_assembled_resume_is_reordered_for_the_job(pipeline):
     state, _ = pipeline(critic=[ok("rw0")])
     # gap: skill1 (SQL) matches a must-have, skill0 (Python) matches nothing
     assert [s.text for s in state["assembled"].resume.skills] == ["SQL", "Python"]
+
+
+def test_token_meter_charges_each_critic_pass_only_what_it_added():
+    from backend.graph.progress import TokenMeter
+    from backend.llm.client import FakeLLMClient
+    llm = FakeLLMClient({"critic": ok("rw0")}, tokens_per_call=(100, 10))
+    meter = TokenMeter(llm)
+    llm.call("critic", "", "", None)
+    assert meter.take("critic") == {"input": 100, "output": 10, "cost_usd": 0.000015}
+    llm.call("critic", "", "", None)
+    assert meter.take("critic")["input"] == 100  # the second pass, not both
+    assert meter.take("finalize") is None and meter.rest()["input"] == 0
