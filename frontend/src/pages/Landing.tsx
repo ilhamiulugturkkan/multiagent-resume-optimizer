@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { About } from "../components/About";
 import { Link } from "../router";
 import { useDemoRun } from "../run/demo";
 import { deriveScene, narrate, type AgentId } from "../run/derive";
@@ -62,6 +63,8 @@ export function Landing() {
             12 hours. You can delete a run sooner yourself.</p>
         </article>
       </section>
+
+      <About />
     </>
   );
 }

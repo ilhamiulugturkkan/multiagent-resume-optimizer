@@ -331,3 +331,47 @@ a:hover { color: var(--brick); }
   font-weight: 400;
   font-synthesis: none;
 }
+
+/* Who am I: a character card */
+.about { margin: 56px 0 24px; scroll-margin-top: 24px; }
+.about__card { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 36px; padding: 28px; align-items: center; }
+.about__frame {
+  margin: 0; padding: 10px 10px 0; background: var(--ink);
+  box-shadow: calc(3 * var(--px)) calc(3 * var(--px)) 0 0 var(--shade);
+}
+.about__img {
+  display: block; width: 100%; height: auto;
+  image-rendering: pixelated;
+  clip-path: inset(0 0 100% 0);
+}
+.about--seen .about__img { animation: scan-in 1s steps(16, end) forwards; }
+.about__plate {
+  font-family: var(--pixel); font-size: 20px; letter-spacing: 2px; text-align: center;
+  color: var(--mustard-light); padding: 6px 0 8px;
+}
+.about--seen .about__plate { animation: blink-plate 1.2s steps(2, end) 1s 3; }
+.about__name { margin: 0 0 14px; font-family: var(--pixel); font-weight: 400; font-size: 44px; line-height: 1; }
+.about__stats { margin: 0 0 18px; display: grid; gap: 6px; }
+.about__stat {
+  display: grid; grid-template-columns: 76px 1fr; align-items: baseline; gap: 12px;
+  opacity: 0; transform: translateX(-8px);
+}
+.about--seen .about__stat { animation: stat-in 0.3s steps(3, end) forwards; }
+.about__stat dt { font-family: var(--pixel); font-size: 19px; letter-spacing: 1px; color: var(--brick); }
+.about__stat dd { margin: 0; border-bottom: var(--px) dotted var(--shade); padding-bottom: 4px; }
+.about__bio { margin: 0 0 12px; line-height: 1.7; }
+.about__bio--joke { margin-bottom: 22px; color: var(--brick-dark); }
+.about__links { display: flex; flex-wrap: wrap; gap: 14px 18px; }
+
+@keyframes scan-in { to { clip-path: inset(0 0 0 0); } }
+@keyframes stat-in { to { opacity: 1; transform: none; } }
+@keyframes blink-plate { 50% { color: var(--paper); } }
+
+@media (max-width: 760px) {
+  .about__card { grid-template-columns: 1fr; padding: 20px; }
+  .about__name { font-size: 36px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .about__img { clip-path: none; }
+  .about__stat { opacity: 1; transform: none; }
+}

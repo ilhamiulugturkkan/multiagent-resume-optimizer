@@ -13,6 +13,7 @@ export function Header() {
       </Link>
       <nav className="nav">
         <a href="/#how" className="nav__link">How it works</a>
+        <a href="/#about" className="nav__link">Who am I</a>
         <a href="https://github.com/ilhamiulugturkkan/multiagent-resume-optimizer" className="nav__link">GitHub</a>
         <Link to="/new" className="btn btn--small">Sign in</Link>
       </nav>
