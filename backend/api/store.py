@@ -157,6 +157,22 @@ class RunStore:
             rows = c.execute(select(runs).where(runs.c.status == "running")).mappings().all()
         return [Run(**r) for r in rows]
 
+    def owned_since(self, owner: str, since: datetime, limit: int = 20) -> list[Run]:
+        """The owner's runs started after `since`, newest first."""
+        with self.engine.connect() as c:
+            rows = c.execute(select(runs).where(runs.c.owner == owner, runs.c.created_at >= since)
+                             .order_by(runs.c.created_at.desc()).limit(limit)).mappings().all()
+        return [Run(**r) for r in rows]
+
+    def job_titles(self, run_ids: list[str]) -> dict[str, str]:
+        """Run id -> the job title its Job Analyst found, for runs that got that far."""
+        if not run_ids:
+            return {}
+        with self.engine.connect() as c:
+            rows = c.execute(select(run_events.c.run_id, run_events.c.data).where(
+                run_events.c.run_id.in_(run_ids), run_events.c.node == "job_analyst")).all()
+        return {r.run_id: r.data["title"] for r in rows if isinstance(r.data, dict) and r.data.get("title")}
+
     def created_before(self, cutoff: datetime) -> list[str]:
         with self.engine.connect() as c:
             return list(c.execute(select(runs.c.id).where(runs.c.created_at < cutoff)).scalars())

@@ -345,6 +345,26 @@ def test_a_failed_run_still_counts_the_tokens_it_spent(client_for):
     assert body["status"] == "failed" and body["tokens"]["input"] == 500 * len(llm.calls) > 0
 
 
+def test_users_see_their_own_recent_runs_newest_first(sample_resume, sample_job, client_for, store):
+    from datetime import datetime, timedelta, timezone
+    from sqlalchemy import update
+    from backend.api.store import runs as runs_table
+    client = client_for(fake_llm(sample_resume, sample_job, critic=[ok("rw0")] * 4))
+    old, first, second = (start(client).json()["run_id"] for _ in range(3))
+    start(client, headers=BOB)
+    with store.engine.begin() as c:  # one run is past the 12 hours; cleanup just hasn't come by yet
+        c.execute(update(runs_table).where(runs_table.c.id == old)
+                  .values(created_at=datetime.now(timezone.utc) - timedelta(hours=13)))
+        c.execute(update(runs_table).where(runs_table.c.id == first)
+                  .values(created_at=datetime.now(timezone.utc) - timedelta(minutes=5)))
+    listed = client.get("/runs", headers=ALICE).json()
+    assert [r["run_id"] for r in listed] == [second, first]  # newest first, Bob's and the old one hidden
+    assert listed[0]["status"] == "done" and listed[0]["title"] == sample_job.title
+    created, expires = (datetime.fromisoformat(listed[1][k]) for k in ("created_at", "expires_at"))
+    assert expires - created == timedelta(hours=12)
+    assert client.get("/runs").status_code == 401
+
+
 def test_usage_shows_the_runs_left_today(sample_resume, sample_job, client_for):
     client = client_for(fake_llm(sample_resume, sample_job, critic=[ok("rw0")] * 2),
                         runs_per_user_per_day=3, runs_per_day=2)

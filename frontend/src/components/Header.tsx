@@ -22,7 +22,7 @@ export function Header() {
           </SignInButton>
         </Show>
         <Show when="signed-in">
-          <Link to="/new" className="nav__link">New run</Link>
+          <Link to="/new" className="nav__link">My runs</Link>
           <UserButton appearance={{ elements: { avatarBox: "clerk-avatar" } }} />
         </Show>
       </nav>

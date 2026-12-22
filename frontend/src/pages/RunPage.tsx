@@ -1,5 +1,5 @@
 import { Show, SignInButton } from "@clerk/react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { ApiError, useApi } from "../api/client";
 import { Link, navigate } from "../router";
 import { useDemoRun } from "../run/demo";
@@ -78,8 +78,9 @@ function LiveRun({ id }: { id: string }) {
       {status === "failed" && (
         <section className="card result">
           <h2 className="card__title">This run failed</h2>
-          <p>The reason is in the dialog box above. It still counts as one of today's runs. <Link to="/new">Start a new run</Link>.</p>
-          <DeleteRun id={id} />
+          <p>The reason is in the dialog box above. It still counts as one of today's runs.</p>
+          <div className="result__actions"><Link to="/new" className="btn">Start a new run</Link></div>
+          <div className="result__foot"><span>Deleted automatically 12 hours after the run started.</span><DeleteRun id={id} /></div>
         </section>
       )}
     </>
@@ -88,12 +89,36 @@ function LiveRun({ id }: { id: string }) {
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
+type CardProps = { events: ProgressEvent[]; tokens: RunTokens; title: string | null; actions: ReactNode; footer: ReactNode };
+
+function ResultCard({ events, tokens, title, actions, footer }: CardProps) {
+  const count = (node: string, key: string) => Number(events.find((e) => e.node === node)?.data[key] ?? 0);
+  const passed = count("finalize", "accepted"), approved = count("confirm", "approved"), kept = count("confirm", "rejected");
+  const applied = passed + approved;
+  const how = passed && approved ? ` (${passed} passed Critic, ${approved} you approved)`
+    : approved ? " (you approved them)" : passed ? " (all passed Critic)" : "";
+  const stats: [string, string][] = [
+    ["APPLIED", applied ? `${plural(applied, "rewrite")}${how}` : "None: your bullets already fit"],
+    ...(approved + kept > 0 ? [["KEPT", `${plural(kept, "bullet")} as you wrote ${kept === 1 ? "it" : "them"}`] as [string, string]] : []),
+    ["TUNED", `Bullets and sections reordered${title ? ` for ${title}` : ""}`],
+    ["SPENT", `${fmt(tokens.total)} tokens, about $${tokens.cost_usd.toFixed(2)}`],
+  ];
+  return (
+    <section className="card result">
+      <h2 className="card__title">Your resume is ready</h2>
+      <dl className="result__stats">
+        {stats.map(([k, v]) => <div key={k} className="result__stat"><dt>{k}</dt><dd>{v}</dd></div>)}
+      </dl>
+      <div className="result__actions">{actions}</div>
+      <div className="result__foot">{footer}</div>
+    </section>
+  );
+}
+
 function Result({ id, events, tokens, title }: { id: string; events: ProgressEvent[]; tokens: RunTokens; title: string | null }) {
   const { request } = useApi();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const count = (node: string, key: string) => Number(events.find((e) => e.node === node)?.data[key] ?? 0);
-  const passed = count("finalize", "accepted"), approved = count("confirm", "approved"), kept = count("confirm", "rejected");
 
   // a plain link can't send the token, so fetch the file and hand it to the browser as a download
   const download = async () => {
@@ -115,22 +140,16 @@ function Result({ id, events, tokens, title }: { id: string; events: ProgressEve
   };
 
   return (
-    <section className="card result">
-      <h2 className="card__title">Your resume is ready</h2>
-      <ul className="result__list">
-        <li>{passed ? `${plural(passed, "rewrite")} passed Critic and ${passed === 1 ? "was" : "were"} applied.` : "No rewrite passed Critic on its own."}</li>
-        {approved + kept > 0 && <li>You approved {approved}; {plural(kept, "bullet")} kept as you wrote {kept === 1 ? "it" : "them"}.</li>}
-        <li>Bullets and sections were reordered{title ? ` for the ${title} job` : ""}.</li>
-        <li>Spent {fmt(tokens.total)} tokens, about ${tokens.cost_usd.toFixed(2)}.</li>
-      </ul>
-      <div className="hero__actions">
+    <ResultCard events={events} tokens={tokens} title={title}
+      actions={<>
         <button className="btn" onClick={download} disabled={busy}>{busy ? "Preparing..." : "Download DOCX"}</button>
         <Link to="/new" className="btn btn--ghost">Start another run</Link>
-      </div>
-      {error && <p className="error" role="alert">{error}</p>}
-      <p className="hint">The run and your resume are deleted automatically 12 hours after you started it.</p>
-      <DeleteRun id={id} />
-    </section>
+        {error && <p className="error result__error" role="alert">{error}</p>}
+      </>}
+      footer={<>
+        <span>Deleted automatically 12 hours after the run started.</span>
+        <DeleteRun id={id} />
+      </>} />
   );
 }
 
@@ -153,20 +172,21 @@ function DeleteRun({ id }: { id: string }) {
   };
 
   if (!asking) {
-    return <button className="link-button result__delete" onClick={() => setAsking(true)}>Delete this run now</button>;
+    return <button className="link-button" onClick={() => setAsking(true)}>Delete this run now</button>;
   }
   return (
-    <div className="result__confirm" role="group" aria-label="Confirm delete">
-      <span>Delete the run, your resume and the result? This can't be undone.</span>
-      <button className="btn btn--small" onClick={remove} disabled={busy}>{busy ? "Deleting..." : "Yes, delete"}</button>
-      <button className="btn btn--small btn--ghost" onClick={() => setAsking(false)} disabled={busy}>Cancel</button>
-      {error && <p className="error" role="alert">{error}</p>}
-    </div>
+    <span className="result__confirm" role="group" aria-label="Confirm delete">
+      <span>Delete it for good?</span>
+      <button className="link-button result__yes" onClick={remove} disabled={busy}>{busy ? "Deleting..." : "Yes, delete"}</button>
+      <button className="link-button" onClick={() => setAsking(false)} disabled={busy}>Cancel</button>
+      {error && <span className="error" role="alert">{error}</span>}
+    </span>
   );
 }
 
 function DemoRun() {
-  const { snapshot, decide, restart } = useDemoRun();
+  // ?auto: the sample makes its own decisions (previews, screenshots)
+  const { snapshot, decide, restart } = useDemoRun({ autoDecide: new URLSearchParams(location.search).has("auto") });
   const [notice, setNotice] = useState(false);
   const { status, events, pending, draft, tokens, error } = snapshot;
   const scene = deriveScene(events, status);
@@ -187,21 +207,13 @@ function DemoRun() {
       )}
 
       {status === "done" && (
-        <section className="card result">
-          <h2 className="card__title">Your resume is ready</h2>
-          <ul className="result__list">
-            <li>3 rewrites passed Critic and were applied.</li>
-            <li>1 rewrite you approved; 1 bullet kept as you wrote it.</li>
-            <li>Bullets and sections were reordered for the Data Analyst job.</li>
-            <li>Spent {fmt(tokens.total)} tokens, about ${tokens.cost_usd.toFixed(2)}.</li>
-          </ul>
-          <div className="hero__actions">
+        <ResultCard events={events} tokens={tokens} title="Data Analyst"
+          actions={<>
             <button className="btn" onClick={() => setNotice(true)}>Download DOCX</button>
             <button className="btn btn--ghost" onClick={restart}>Replay the sample</button>
-          </div>
-          {notice && <p className="hint">This is the sample run, so there's no file to download.
-            Sign in to optimize your own resume.</p>}
-        </section>
+          </>}
+          footer={<span>{notice ? "This is the sample run, so there's no file. Sign in to optimize your own resume."
+            : "A sample run: no sign-in, no API calls."}</span>} />
       )}
     </>
   );

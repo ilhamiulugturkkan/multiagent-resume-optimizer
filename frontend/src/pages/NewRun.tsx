@@ -1,6 +1,7 @@
 import { Show, SignInButton } from "@clerk/react";
 import { useEffect, useRef, useState, type DragEvent } from "react";
 import { ApiError, useApi, type Usage } from "../api/client";
+import { RecentRuns } from "../components/RecentRuns";
 import { navigate } from "../router";
 import type { RunView } from "../run/types";
 import { deriveScene, type Line, type Scene } from "../run/derive";
@@ -125,6 +126,7 @@ function NewRunForm() {
 
   return (
     <>
+      <RecentRuns />
       <h1 className="page-title">New run</h1>
       <Workshop scene={scene} events={[]} />
       <DialogBox lines={[line]} showLog={false} />
