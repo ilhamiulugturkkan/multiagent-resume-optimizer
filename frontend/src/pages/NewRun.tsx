@@ -1,4 +1,6 @@
-import { useRef, useState, type DragEvent } from "react";
+import { Show, SignInButton } from "@clerk/react";
+import { useEffect, useRef, useState, type DragEvent } from "react";
+import { ApiError, useApi, type Usage } from "../api/client";
 import { navigate } from "../router";
 import { deriveScene, type Line, type Scene } from "../run/derive";
 import { DialogBox } from "../scene/DialogBox";
@@ -15,6 +17,57 @@ function checkFile(file: File): string | null {
 }
 
 export function NewRun() {
+  return (
+    <Show when="signed-in" fallback={<SignInGate />}>
+      <NewRunForm />
+    </Show>
+  );
+}
+
+function idleScene(parserDone = false, jobDone = false): Scene {
+  const base = deriveScene([], "running");
+  return {
+    ...base,
+    agents: { ...base.agents, parser: parserDone ? "done" : "idle", job: jobDone ? "done" : "idle" },
+    links: Object.fromEntries(Object.keys(base.links).map((k) => [k, "idle"])) as Scene["links"],
+  };
+}
+
+function SignInGate() {
+  return (
+    <>
+      <h1 className="page-title">New run</h1>
+      <Workshop scene={idleScene()} events={[]} />
+      <DialogBox showLog={false} lines={[{ speaker: "parser",
+        text: "Sign in first, so your runs and your resume stay yours. GitHub or Google, one click." }]} />
+      <section className="gate card">
+        <h2 className="card__title">Sign in to start</h2>
+        <p>Each account gets 3 runs a day. Nothing is shared with other users, and everything is deleted after 12 hours.</p>
+        <SignInButton mode="modal" forceRedirectUrl="/new">
+          <button className="btn btn--big">Sign in</button>
+        </SignInButton>
+      </section>
+    </>
+  );
+}
+
+// Runs left today, from the API. Also proves the sign-in reaches the backend.
+function useUsage() {
+  const { getJson } = useApi();
+  const [usage, setUsage] = useState<Usage | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    getJson<Usage>("/usage")
+      .then((u) => live && setUsage(u))
+      .catch((e) => live && setError(e instanceof ApiError ? e.message : "Couldn't load your runs."));
+    return () => { live = false; };
+  }, [getJson]);
+  return { usage, error };
+}
+
+function NewRunForm() {
+  const { usage, error: usageError } = useUsage();
   const [file, setFile] = useState<File | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
   const [job, setJob] = useState("");
@@ -23,7 +76,8 @@ export function NewRun() {
 
   const words = job.trim() ? job.trim().split(/\s+/).length : 0;
   const jobOk = words >= MIN_WORDS && words <= MAX_WORDS;
-  const ready = Boolean(file) && jobOk;
+  const noRunsLeft = usage?.runs_left === 0;
+  const ready = Boolean(file) && jobOk && !noRunsLeft;
 
   const take = (f: File | undefined) => {
     if (!f) return;
@@ -34,12 +88,7 @@ export function NewRun() {
   const onDrop = (e: DragEvent) => { e.preventDefault(); setDragging(false); take(e.dataTransfer.files[0]); };
 
   // the two receiving agents react to what you hand them
-  const base = deriveScene([], "running");
-  const scene: Scene = {
-    ...base,
-    agents: { ...base.agents, parser: file ? "done" : "idle", job: jobOk ? "done" : "idle" },
-    links: Object.fromEntries(Object.keys(base.links).map((k) => [k, "idle"])) as Scene["links"],
-  };
+  const scene = idleScene(Boolean(file), jobOk);
   const line: Line = !file
     ? { speaker: "parser", text: "Hand me your resume as a PDF, up to 5 pages. Scanned pages are fine." }
     : !jobOk
@@ -99,7 +148,14 @@ export function NewRun() {
 
         <div className="handoff__submit">
           <button className="btn btn--big" type="submit" disabled={!ready}>Start the agents</button>
-          <p className="hint">You have 3 runs a day. Everything is deleted after 12 hours.</p>
+          {usageError ? (
+            <p className="hint hint--bad" role="alert">{usageError}</p>
+          ) : (
+            <p className="hint">
+              {usage ? `You have ${usage.runs_left} of ${usage.runs_per_day} runs left today. ` : "Checking your runs... "}
+              Everything is deleted after 12 hours.
+            </p>
+          )}
         </div>
       </form>
     </>

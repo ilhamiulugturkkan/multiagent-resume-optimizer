@@ -1,5 +1,6 @@
 import { Sprite } from "../pixel/Sprite";
 import { ROBOT, ROBOT_FACE } from "../pixel/sprites";
+import { Show, SignInButton, UserButton } from "@clerk/react";
 import { Link } from "../router";
 
 export function Header() {
@@ -15,7 +16,15 @@ export function Header() {
         <a href="/#how" className="nav__link">How it works</a>
         <a href="/#about" className="nav__link">Who am I</a>
         <a href="https://github.com/ilhamiulugturkkan/multiagent-resume-optimizer" className="nav__link">GitHub</a>
-        <Link to="/new" className="btn btn--small">Sign in</Link>
+        <Show when="signed-out">
+          <SignInButton mode="modal" forceRedirectUrl="/new">
+            <button className="btn btn--small">Sign in</button>
+          </SignInButton>
+        </Show>
+        <Show when="signed-in">
+          <Link to="/new" className="nav__link">New run</Link>
+          <UserButton appearance={{ elements: { avatarBox: "clerk-avatar" } }} />
+        </Show>
       </nav>
     </header>
   );

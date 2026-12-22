@@ -1,3 +1,4 @@
+import { Show, SignInButton } from "@clerk/react";
 import { useState } from "react";
 import { About } from "../components/About";
 import { Link } from "../router";
@@ -30,7 +31,11 @@ export function Landing() {
           bullets, and checks every claim against what you wrote. You decide anything they're unsure about.
         </p>
         <div className="hero__actions">
-          <Link to="/new" className="btn">Start: sign in</Link>
+          <Show when="signed-out" fallback={<Link to="/new" className="btn">Start a run</Link>}>
+            <SignInButton mode="modal" forceRedirectUrl="/new">
+              <button className="btn">Start: sign in</button>
+            </SignInButton>
+          </Show>
           <Link to="/runs/demo" className="btn btn--ghost">Watch a sample run</Link>
         </div>
       </section>

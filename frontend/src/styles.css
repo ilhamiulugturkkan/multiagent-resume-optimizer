@@ -418,3 +418,18 @@ a:hover { color: var(--brick); }
 @media (prefers-reduced-motion: reduce) {
   .meter__coin--spin, .meter__seg--on, .meter__seg--tip { animation: none; }
 }
+
+/* Clerk's sign-in, in the workshop style */
+.clerk-card {
+  border-radius: 0 !important;
+  box-shadow:
+    0 -4px 0 0 var(--ink), 0 4px 0 0 var(--ink), -4px 0 0 0 var(--ink), 4px 0 0 0 var(--ink),
+    8px 12px 0 0 var(--shade) !important;
+}
+.clerk-title { font-family: var(--pixel) !important; font-size: 30px !important; font-weight: 400 !important; }
+.clerk-primary, .clerk-social { border-radius: 0 !important; font-size: 18px !important; }
+.clerk-primary { box-shadow: 0 0 0 3px var(--ink), 4px 4px 0 3px var(--ink) !important; }
+.clerk-social { box-shadow: 0 0 0 3px var(--ink) !important; }
+.clerk-avatar { width: 36px; height: 36px; border-radius: 0; box-shadow: 0 0 0 3px var(--ink); }
+.gate { margin-top: 24px; max-width: 620px; }
+.gate p { margin: 0 0 20px; line-height: 1.7; }
