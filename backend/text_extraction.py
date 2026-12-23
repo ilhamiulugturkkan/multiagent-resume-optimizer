@@ -11,6 +11,8 @@ from pathlib import Path
 
 import pymupdf
 
+from backend.clean import clean_text
+
 logger = logging.getLogger(__name__)
 
 OCR_DPI = 300  # resolution pages are rendered at before Tesseract reads them
@@ -18,6 +20,7 @@ OCR_TIMEOUT_S = 120
 MAX_OCR_PIXELS = 25_000_000  # ~3 Letter pages at 300 DPI: one render stays near 25 MB
 MAX_FILE_BYTES = 5 * 1024 * 1024  # 5 MB
 MAX_PAGES = 5
+MAX_TEXT_CHARS = 60_000  # a dense 5-page resume is ~25,000; tiny fonts can hide millions, all billed
 # The isolated reader: a crafted PDF can make MuPDF use gigabytes or never finish
 CHILD_MEMORY_BYTES = 1024 * 2**20
 EXTRACTION_TIMEOUT_S = 180
@@ -115,7 +118,7 @@ def extract_pdf_text(source: str | Path | bytes) -> ExtractedText:
         else:
             doc = pymupdf.open(Path(source), filetype="pdf")
     except (pymupdf.FileDataError, pymupdf.EmptyFileError) as e:
-        raise TextExtractionError(f"Not a readable PDF: {e}") from e
+        raise TextExtractionError("Not a readable PDF.") from e
 
     with doc:
         if doc.needs_pass:
@@ -131,7 +134,10 @@ def extract_pdf_text(source: str | Path | bytes) -> ExtractedText:
         raise TextExtractionError("PDF has no readable text, even after OCR.")
     if links:
         text += f"\n\n{LINKS_HEADING}\n" + "\n".join(links)
-    return ExtractedText(text=text, used_ocr=any(ocr for t, ocr in pages if t))
+    if len(text) > MAX_TEXT_CHARS:
+        raise TextExtractionError(f"The PDF has too much text ({len(text):,} characters; "
+                                  f"the limit is {MAX_TEXT_CHARS:,}).")
+    return ExtractedText(text=clean_text(text), used_ocr=any(ocr for t, ocr in pages if t))
 
 
 def _extract_in_child(source: str | Path | bytes, conn, memory_bytes: int) -> None:

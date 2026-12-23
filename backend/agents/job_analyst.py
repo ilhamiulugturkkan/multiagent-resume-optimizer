@@ -1,3 +1,4 @@
+from backend.clean import clean_text
 from backend.llm.client import FakeLLMClient, LLMClient
 from backend.schemas.assign_ids import assign_job_ids
 from backend.schemas.job_posting import JobPosting
@@ -20,7 +21,7 @@ def validate_job_description(description: str) -> str:
     """Return the stripped description, or raise JobPostingInputError."""
     if not isinstance(description, str):
         raise JobPostingInputError("Job description must be text.")
-    text = description.strip()
+    text = clean_text(description).strip()
     if not text:
         raise JobPostingInputError("Job description is empty.")
     if len(text) > MAX_CHARS:
