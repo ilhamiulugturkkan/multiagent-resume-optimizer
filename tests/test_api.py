@@ -465,3 +465,52 @@ def test_a_failed_run_is_logged_with_its_run_id(client_for, json_logs):
     run_id = start(client).json()["run_id"]
     (line,) = [entry for entry in json_logs if entry["message"] == "run failed"]
     assert line["run_id"] == run_id and "KeyError" in line["exception"]
+
+
+# ---- hardening ----
+def test_docs_are_served_only_in_dev_mode(sample_resume, sample_job, client_for):
+    llm = fake_llm(sample_resume, sample_job)
+    for path in ("/docs", "/redoc", "/openapi.json"):
+        assert client_for(llm).get(path).status_code == 404
+        assert client_for(llm, dev_mode=True).get(path).status_code == 200
+
+
+def test_responses_are_not_cached_or_sniffed(paused_client):
+    client, run_id = paused_client
+    for r in (client.get(f"/runs/{run_id}", headers=ALICE), client.get("/runs")):  # also a 401
+        assert r.headers["cache-control"] == "no-store" and r.headers["x-content-type-options"] == "nosniff"
+
+
+@pytest.mark.parametrize("value", ["²", "-1", "9" * 30, "1; DROP", "٣"])
+def test_a_malformed_last_event_id_starts_from_the_beginning(paused_client, value):
+    client, run_id = paused_client
+    r = client.get(f"/runs/{run_id}/events", headers=ALICE | {"Last-Event-ID": value.encode()})
+    assert r.status_code == 200 and "id: 0" in r.text
+
+
+def test_open_streams_are_limited_per_user_and_freed_when_they_end(sample_resume, sample_job,
+                                                                   monkeypatch, client_for):
+    monkeypatch.setattr(api, "EVENT_CHECK_SECONDS", 0.01)
+    monkeypatch.setattr(api, "STREAMS_PER_USER", 1)
+    executor = Deferred()
+    client = client_for(fake_llm(sample_resume, sample_job, critic=[ok("rw0")]), executor)
+    run_id = start(client).json()["run_id"]
+    streams = client.app.state.streams
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        first = pool.submit(stream, client, run_id)
+        for _ in range(500):
+            if streams._open:
+                break
+            threading.Event().wait(0.01)
+        assert client.get(f"/runs/{run_id}/events", headers=ALICE).status_code == 429
+        executor.drain()  # the run ends, so the first stream does
+        assert first.result(10)[-1][2]["status"] == "done"
+    assert streams._open == {} and stream(client, run_id)[-1][2]["status"] == "done"
+
+
+def test_a_stream_closes_after_its_time_limit(sample_resume, sample_job, monkeypatch, client_for):
+    monkeypatch.setattr(api, "EVENT_CHECK_SECONDS", 0.01)
+    monkeypatch.setattr(api, "MAX_STREAM_SECONDS", 0.05)
+    client = client_for(fake_llm(sample_resume, sample_job), Deferred())  # never runs
+    run_id = start(client).json()["run_id"]
+    assert stream(client, run_id) == [] and client.app.state.streams._open == {}

@@ -4,6 +4,7 @@ import logging
 import sys
 
 from backend.api.logs import JsonFormatter, request_id, run_id
+from backend.schemas import Resume
 
 
 def record(msg="hello", level=logging.INFO, **extra):
@@ -37,13 +38,40 @@ def test_the_current_request_and_run_are_on_every_line():
     assert "request_id" not in json.loads(JsonFormatter().format(record()))  # outside: absent
 
 
-def test_exceptions_keep_their_traceback_inside_the_one_line():
+def logged(fn) -> str:
     try:
-        raise ValueError("boom")
-    except ValueError:
-        r = record("failed", level=logging.ERROR, exc_info=sys.exc_info())
-    entry = json.loads(JsonFormatter().format(r))
-    assert "ValueError: boom" in entry["exception"] and "Traceback" in entry["exception"]
+        fn()
+    except Exception:
+        return JsonFormatter().format(record("failed", level=logging.ERROR, exc_info=sys.exc_info()))
+
+
+def test_exceptions_say_what_and_where_but_not_their_message():
+    def fail():
+        try:
+            raise KeyError("Jane Doe, 555-0100")
+        except KeyError as e:
+            raise ValueError("bad resume: Jane Doe") from e
+    line = logged(fail)
+    assert "\n" not in line and "Jane" not in line and "555" not in line
+    trace = json.loads(line)["exception"]
+    assert trace.index("KeyError") < trace.index("ValueError")  # the cause first
+    assert "test_logs.py" in trace and "in fail" in trace
+
+
+def test_validation_errors_name_the_fields_not_the_values():
+    line = logged(lambda: Resume.model_validate({"name": ["Jane Doe"], "contact_info": {}}))
+    assert "Jane" not in line and "name: string_type" in json.loads(line)["exception"]
+
+
+def test_api_errors_keep_the_codes_needed_to_debug_them():
+    class APIError(Exception):
+        status_code, request_id = 529, "req_1"
+        body = {"error": {"type": "overloaded_error", "message": "Jane Doe"}}
+
+    def fail():
+        raise APIError("Jane Doe")
+    line = logged(fail)
+    assert "status_code=529" in line and "req_1" in line and "overloaded_error" in line and "Jane" not in line
 
 
 def test_values_json_cannot_hold_are_written_as_text():

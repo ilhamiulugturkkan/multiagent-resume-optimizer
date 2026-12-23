@@ -202,3 +202,10 @@ def test_agent_through_real_wrapper_with_stubbed_sdk(monkeypatch):
     assert req["messages"][0]["content"] == f"<job_posting>\n{DESCRIPTION}\n</job_posting>"
     assert job.must_have_skills[0].id == "must_hard0"
     assert llm.tokens_used == 420
+
+
+def test_characters_the_database_refuses_are_removed():
+    from backend.agents.job_analyst import validate_job_description
+    text = validate_job_description("We need a\x00 Python\x07 developer\ud800 with SQL\tand\nDocker and good writing skills")
+    assert "\x00" not in text and "\ud800" not in text and "\tand\nDocker" in text
+    text.encode()

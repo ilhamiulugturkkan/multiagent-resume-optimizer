@@ -261,6 +261,22 @@ def test_token_meter_charges_each_critic_pass_only_what_it_added():
     assert meter.take("finalize") is None and meter.rest()["input"] == 0
 
 
+# ---- final score ----
+class RescoreFails(FakeLLMClient):
+    def call(self, agent_name, *args, **kwargs):
+        if agent_name == "gap_analyzer" and "gap_analyzer" in self.calls:
+            raise RuntimeError("API down")
+        return super().call(agent_name, *args, **kwargs)
+
+
+def test_a_failed_final_score_does_not_lose_the_resume(sample_resume, sample_job):
+    llm = fake_llm(sample_resume, sample_job, critic=[ok("rw0")], cls=RescoreFails)
+    state = build_graph().invoke(inputs(), context=PipelineContext(llm=llm))
+    assert state["assembled"].resume.experience[1].bullet_points[0].text == "Wrote SQL reports for the finance team"
+    r = run_report(state)
+    assert r["score_after"] is None and len(r["changes"]) == 1
+
+
 # ---- end-of-run report ----
 
 def test_auto_applied_rewrite_is_listed_with_the_requirement_it_targets(pipeline):

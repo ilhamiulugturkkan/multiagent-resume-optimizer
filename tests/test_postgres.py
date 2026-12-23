@@ -5,10 +5,12 @@ Run with: TEST_DATABASE_URL=postgresql://resume:resume@localhost:5432/resume_tes
 """
 import os
 
+import psycopg
 import pytest
+from sqlalchemy import make_url
 
 from backend.api.app import build_manager
-from backend.api.migrate import migrate as migrate_all
+from backend.api.migrate import grant_app_access, migrate as migrate_all
 from backend.llm.client import FakeLLMClient
 from test_api import Inline
 from test_graph import fake_llm, ok
@@ -20,9 +22,34 @@ URL = os.environ.get("TEST_DATABASE_URL")
 pytestmark = pytest.mark.skipif(not URL, reason="set TEST_DATABASE_URL to run against Postgres")
 
 
+APP_USER = "resume_app_test"
+# The servers below connect as the app's restricted user, so every test also checks its rights
+APP_URL = URL and make_url(URL).set(username=APP_USER, password="app-pw").render_as_string(hide_password=False)
+
+
 @pytest.fixture(scope="module", autouse=True)
 def migrated():
     migrate_all(URL)  # what runs before the app in production: ours and LangGraph's tables
+    grant_app_access(URL, APP_USER, "first-pw")
+    grant_app_access(URL, APP_USER, "app-pw")  # every deploy runs it; this one changes the password
+    yield
+    with psycopg.connect(URL) as c:
+        c.execute(f"DROP OWNED BY {APP_USER}")
+        c.execute(f"DROP ROLE {APP_USER}")
+
+
+@pytest.mark.parametrize("statement", [
+    "CREATE TABLE evil (x int)", "DROP TABLE runs", "ALTER TABLE runs ADD COLUMN x int", "TRUNCATE runs",
+    "SELECT * FROM alembic_version", "DELETE FROM checkpoint_migrations", "CREATE ROLE evil",
+])
+def test_the_app_user_can_only_use_its_rows(statement):
+    with psycopg.connect(APP_URL) as c, pytest.raises(psycopg.errors.InsufficientPrivilege):
+        c.execute(statement)
+
+
+def test_the_app_user_cannot_be_the_owner():
+    with pytest.raises(ValueError):
+        grant_app_access(URL, make_url(URL).username, "x")
 
 
 @pytest.fixture
@@ -31,7 +58,7 @@ def server():
     closers = []
 
     def make(llm):
-        runs, close = build_manager(URL)
+        runs, close = build_manager(APP_URL)
         runs.llm_factory, runs.executor = (lambda: llm), Inline()
         closers.append(close)
         return runs

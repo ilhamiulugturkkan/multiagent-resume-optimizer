@@ -398,3 +398,20 @@ def test_isolated_extraction_over_the_memory_cap_fails_only_the_child():
     # Below what the child already uses: rendering the scanned page needs more and fails
     with pytest.raises(TextExtractionError, match=TOO_COMPLEX):
         extract_pdf_text_isolated(_image_only_pdf("Jane Doe"), memory_bytes=64 * 2**20)
+
+
+def test_a_small_pdf_with_huge_hidden_text_is_refused():
+    doc = pymupdf.open()
+    page = doc.new_page()
+    for i in range(80):
+        page.insert_text((10, 10 + i), "lorem ipsum " * 80, fontsize=1)
+    data = doc.tobytes(deflate=True)
+    assert len(data) < 200_000
+    with pytest.raises(TextExtractionError, match="too much text"):
+        extract_pdf_text(data)
+
+
+def test_pdf_library_errors_are_not_shown_to_the_user():
+    with pytest.raises(TextExtractionError) as e:
+        extract_pdf_text(b"%PDF-garbage")
+    assert str(e.value) == "Not a readable PDF."
