@@ -40,7 +40,7 @@ def describe(node: str, u: dict) -> str:
         order = [s for s in u["assembled"].sections if s in ("education", "experience")]
         return f"final resume reordered; {order[0]} before {order[1]}"
     if node == "rescore":
-        return f"final score {u['gap_final'].match_score}"
+        return f"final score {u['gap_final'].match_score}" if "gap_final" in u else "final score unavailable"
     return ""
 
 
@@ -69,7 +69,7 @@ def summarize(node: str, u: dict) -> dict:
         d = u.get("decisions", {})
         return {"approved": sum(d.values()), "rejected": len(d) - sum(d.values())}
     if node == "rescore":
-        return {"score": u["gap_final"].match_score}
+        return {"score": u["gap_final"].match_score} if "gap_final" in u else {}
     return {}
 
 

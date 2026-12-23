@@ -1,3 +1,4 @@
+import logging
 from dataclasses import dataclass
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
@@ -20,6 +21,8 @@ from backend.schemas import (
     AssembledResume, CritiqueIssue, CritiqueReport, GapReport, JobPosting, PendingRewrite, Resume,
     RewriteResult,
 )
+
+logger = logging.getLogger(__name__)
 
 # Types a checkpoint may rebuild when loaded; any other type is refused.
 STATE_TYPES = [Resume, JobPosting, GapReport, RewriteResult, CritiqueReport, CritiqueIssue,
@@ -138,7 +141,11 @@ def rescore_node(state: PipelineState, runtime: Runtime[PipelineContext]):
     """Score the resume the user downloads. Nothing applied: same resume, same score, no call."""
     if not state["rewrites"].rewritten_bullets:
         return {"gap_final": state["gap"]}
-    return {"gap_final": analyze_gaps(state["assembled"].resume, state["job"], runtime.context.llm)}
+    try:
+        return {"gap_final": analyze_gaps(state["assembled"].resume, state["job"], runtime.context.llm)}
+    except Exception:  # the resume is finished: a missing score must not cost the user the download
+        logger.exception("final score failed")
+        return {}
 
 
 def build_review_graph():
