@@ -54,7 +54,7 @@ jobs:
       - name: OCR and the app are inside
         run: docker run --rm resume-api sh -c "tesseract --version && python -c 'import backend.api.app'"
       - name: No dev tools or secrets inside
-        run: docker run --rm resume-api sh -c "! pip show pytest && test ! -e .env && test ! -e tests"
+        run: docker run --rm resume-api sh -c "python -c 'import importlib.util as u; assert not any(map(u.find_spec, (\"pytest\", \"pip\", \"setuptools\")))' && test ! -e .env && test ! -e tests"
       - name: No known high or critical vulnerability that has a fix
         run: |
           docker save resume-api -o "$RUNNER_TEMP/image.tar"

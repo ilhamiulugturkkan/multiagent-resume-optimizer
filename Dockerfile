@@ -15,7 +15,9 @@ RUN apt-get update \
 # Dependencies before the code: a code change doesn't reinstall them
 WORKDIR /app
 COPY requirements.txt .
-RUN pip install --require-hashes -r requirements.txt
+# Then remove the installers: the app never uses them, and they carry their own vulnerabilities
+RUN pip install --require-hashes -r requirements.txt \
+    && pip uninstall -y setuptools wheel pip
 
 COPY alembic.ini .
 COPY backend ./backend
