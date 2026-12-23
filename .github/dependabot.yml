@@ -1,0 +1,39 @@
+# Keeps the pinned versions from going stale.
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7  # a hijacked release is usually caught within days
+    groups:
+      python:
+        patterns: ["*"]  # one PR, not one per package
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7  # a hijacked release is usually caught within days
+    groups:
+      frontend:
+        patterns: ["*"]  # one PR, not one per package
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7  # a hijacked release is usually caught within days
+    groups:
+      image:
+        patterns: ["*"]  # one PR, not one per package
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7  # a hijacked release is usually caught within days
+    groups:
+      actions:
+        patterns: ["*"]  # one PR, not one per package
