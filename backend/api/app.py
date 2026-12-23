@@ -10,6 +10,7 @@ or the API on this machine, with reload:
 import asyncio
 import logging
 import re
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
@@ -28,7 +29,7 @@ from starlette.datastructures import UploadFile as StarletteUploadFile
 
 from backend.agents.job_analyst import JobPostingInputError, validate_job_description
 from backend.api.auth import AuthError, ClerkVerifier
-from backend.api.limits import RateLimiter
+from backend.api.limits import RateLimiter, StreamLimiter
 from backend.api.logs import RequestLog, configure_logging
 from backend.api.runs import RunManager
 from backend.api.settings import Settings
@@ -43,9 +44,12 @@ logger = logging.getLogger(__name__)
 DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 EVENT_CHECK_SECONDS = 0.5  # how often an open stream looks for new events
 CLEANUP_EVERY_SECONDS = 3600
+STREAMS_PER_USER = 5  # open at once: a few tabs
+MAX_STREAM_SECONDS = 300  # then it closes; the frontend reconnects with a fresh token
 MAX_BODY = 64 * 1024  # any request, unless its route allows more
 MAX_UPLOAD_BODY = MAX_FILE_BYTES + 512 * 1024  # the PDF plus the job text and form overhead
 RUN_ID = re.compile(r"[0-9a-f]{32}")
+EVENT_ID = re.compile(r"[0-9]{1,9}")  # ASCII digits that fit the database column
 
 bearer = HTTPBearer(auto_error=False)  # also adds the "Authorize" button to /docs
 
@@ -120,13 +124,25 @@ def owned_run(run_id: str, user: str = Depends(current_user),
     return run
 
 
+async def stream_slot(request: Request, user: str = Depends(current_user)):
+    """Holds one of the user's stream slots until the response ends, however it ends."""
+    streams = request.app.state.streams
+    if not streams.acquire(user):
+        raise HTTPException(429, "Too many open progress streams.", headers={"Retry-After": "5"})
+    try:
+        yield
+    finally:
+        streams.release(user)
+
+
 def build_manager(database_url: str):
     """The production wiring: Postgres for both checkpoints and runs. Returns (manager, close).
     The tables must exist already: backend.api.migrate creates them."""
     pool = ConnectionPool(database_url, open=True,  # settings PostgresSaver requires
                           kwargs={"autocommit": True, "prepare_threshold": 0, "row_factory": dict_row})
     saver = PostgresSaver(pool, serde=checkpoint_serde())
-    engine = create_engine(sqlalchemy_url(database_url), pool_pre_ping=True)
+    engine = create_engine(sqlalchemy_url(database_url), pool_pre_ping=True,
+                           hide_parameters=True)  # values stay out of its error messages
     runs = RunManager(build_graph(checkpointer=saver), RunStore(engine), LLMClient)
 
     def close():
@@ -167,11 +183,14 @@ def create_app(settings: Settings | None = None, runs: RunManager | None = None,
     if settings is None:
         configure_logging()
         settings = Settings.from_env()
-    app = FastAPI(title="Resume optimizer", lifespan=lifespan, max_body_size=MAX_BODY)
+    docs = {} if settings.dev_mode else {"openapi_url": None, "docs_url": None, "redoc_url": None}
+    app = FastAPI(title="Resume optimizer", lifespan=lifespan, max_body_size=MAX_BODY, **docs)
     app.state.settings = settings
     app.state.manager = runs
-    app.state.verifier = verifier or ClerkVerifier(settings.clerk_issuer, settings.allowed_origins)
+    app.state.verifier = verifier or ClerkVerifier(settings.clerk_issuer, settings.allowed_origins,
+                                                   require_azp=not settings.dev_mode)
     app.state.limiter = RateLimiter(settings.requests_per_minute)
+    app.state.streams = StreamLimiter(STREAMS_PER_USER)
     app.add_middleware(  # only our frontend may call from a browser; no cookies are used
         CORSMiddleware, allow_origins=list(settings.allowed_origins),
         allow_methods=["GET", "POST", "DELETE"],
@@ -269,14 +288,16 @@ def create_app(settings: Settings | None = None, runs: RunManager | None = None,
     def get_run(run: Run = Depends(owned_run)):
         return view(run)
 
-    @app.get("/runs/{run_id}/events", response_class=EventSourceResponse)
+    @app.get("/runs/{run_id}/events", response_class=EventSourceResponse,
+             dependencies=[Depends(stream_slot)])
     async def events(run: Run = Depends(owned_run), runs: RunManager = Depends(manager),
                      last_event_id: str | None = Header(default=None)) -> AsyncIterator[ServerSentEvent]:
         """Progress events as they happen, then one status event, then the stream closes.
         A reconnecting browser sends Last-Event-ID and gets only what it missed.
         The token is checked when the stream opens; a reconnect sends a fresh one."""
-        sent = int(last_event_id) + 1 if last_event_id and last_event_id.isdigit() else 0
-        while True:
+        sent = int(last_event_id) + 1 if last_event_id and EVENT_ID.fullmatch(last_event_id) else 0
+        closes_at = time.monotonic() + MAX_STREAM_SECONDS
+        while time.monotonic() < closes_at:
             # the status before the events: a run's last events are saved before its status changes
             current = await run_in_threadpool(runs.store.get, run.id)
             if current is None:  # deleted meanwhile

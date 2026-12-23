@@ -11,7 +11,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from backend.api.auth import AuthError, ClerkVerifier
-from backend.api.limits import RateLimiter
+from backend.api.limits import RateLimiter, StreamLimiter
 from backend.api.settings import Settings
 
 ISSUER = "https://test.clerk.accounts.dev"
@@ -81,9 +81,14 @@ def test_bad_tokens_are_rejected(bad):
         verifier().verify(bad)
 
 
-def test_a_token_without_azp_is_accepted():
-    # Clerk's guidance: check azp when present. Tokens made with the Backend API have none.
-    assert verifier().verify(token(azp=None)) == "user_alice"
+def test_a_token_without_azp_is_accepted_only_in_dev_mode():
+    # browser tokens always carry azp; the ones scripts.dev_token makes don't
+    with pytest.raises(AuthError):
+        verifier().verify(token(azp=None))
+    dev = ClerkVerifier(ISSUER, (ORIGIN,), key_for=lambda _: KEY.public_key(), require_azp=False)
+    assert dev.verify(token(azp=None)) == "user_alice"
+    with pytest.raises(AuthError):  # a wrong origin is refused even there
+        dev.verify(token(azp="https://evil.example"))
 
 
 # ---- rate limit ----
@@ -113,3 +118,21 @@ def test_settings_read_lists_and_numbers(monkeypatch):
     monkeypatch.setenv("RUNS_PER_USER_PER_DAY", "5")
     s = Settings.from_env()
     assert s.allowed_origins == (ORIGIN, "http://localhost:5173") and s.runs_per_user_per_day == 5
+
+
+@pytest.mark.parametrize("value, on", [(None, False), ("", False), ("false", False), ("1", False), ("true", True)])
+def test_dev_mode_is_off_unless_it_says_true(monkeypatch, value, on):
+    for name, v in (("DATABASE_URL", "x"), ("CLERK_ISSUER", ISSUER), ("ALLOWED_ORIGINS", ORIGIN)):
+        monkeypatch.setenv(name, v)
+    monkeypatch.delenv("DEV_MODE", raising=False)
+    if value is not None:
+        monkeypatch.setenv("DEV_MODE", value)
+    assert Settings.from_env().dev_mode is on
+
+
+def test_stream_slots_are_counted_per_user_and_freed():
+    s = StreamLimiter(per_user=2)
+    assert s.acquire("alice") and s.acquire("alice") and not s.acquire("alice")
+    assert s.acquire("bob")
+    s.release("alice")
+    assert s.acquire("alice")

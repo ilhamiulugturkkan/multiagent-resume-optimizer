@@ -59,21 +59,24 @@ A run takes a minute or more, so the API starts it in the background and returns
 | `GET` | `/usage` | Runs you have left today |
 | `GET` | `/health`, `/ready` | Liveness and readiness (database reachable) for the load balancer |
 
-Interactive docs are at `/docs` while the server runs.
+With `DEV_MODE=true`, interactive docs are at `/docs`. They are off in production.
 
 ## Security and operations
 
 | Concern | How it is handled |
 |---|---|
-| Sign-in | Clerk (GitHub or Google). The API verifies tokens with Clerk's public keys only: RS256 pinned, issuer and authorized party checked. It holds no Clerk secret. |
+| Sign-in | Clerk (GitHub or Google). The API verifies tokens with Clerk's public keys only: RS256 pinned, issuer and authorized party required. It holds no Clerk secret. |
 | Other users' data | Every run belongs to one user; anyone else gets `404`, as if it didn't exist |
-| Cost abuse | Atomic daily quotas per user and in total, a per-user rate limit, and a token ceiling per run |
-| Malicious uploads | Sign-in is checked before the body is read; size and page limits; PDFs recognized by their bytes, not their name |
+| Cost abuse | Atomic daily quotas per user and in total, a per-user rate limit, a cap on input text, and a token ceiling that covers the whole run, restarts included |
+| Open connections | At most 5 progress streams per user, each closed after 5 minutes; the frontend reconnects with a fresh token |
+| Malicious uploads | Sign-in is checked before the body is read; size and page limits; PDFs recognized by their bytes, not their name, and read in a separate process with memory and time limits |
+| Prompt injection | Agents have no tools; resume and job text is marked as data and can't close its own tag; code checks every id an agent returns |
 | Browser access | CORS allows only the frontend's origin; no cookies, so no CSRF |
 | Data retention | Runs and their saved state are deleted after 12 hours |
 | Container | Non-root user, read-only filesystem, no Linux capabilities, no secrets in the image; only runtime packages installed |
-| Database rights | Migrations run as their own step, so the app's database user doesn't need to create or change tables |
-| Observability | JSON logs, one line per event, with a request id (returned as `X-Request-ID`) and the run id on every line; tokens and resume text are never logged |
+| Database rights | Migrations run as their own step and create a separate user for the app. It can read and write rows, but not create, change or drop tables |
+| Dependencies | Python packages locked by hash, the base image and CI actions by digest; CI scans the image for vulnerabilities and the git history for secrets; monthly Dependabot updates |
+| Observability | JSON logs, one line per event, with a request id (returned as `X-Request-ID`) and the run id on every line; tokens and resume text are never logged, and exceptions are logged without their message |
 
 ## Tech stack
 
@@ -113,7 +116,7 @@ cd multiagent-resume-optimizer
 
 python -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
-pip install -r requirements-dev.txt
+pip install --require-hashes -r requirements-dev.txt
 
 cp .env.example .env               # then fill in the values
 ```

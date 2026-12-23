@@ -1,4 +1,4 @@
-import logging, os, threading, time
+import logging, os, re, threading, time
 from dataclasses import dataclass
 import anthropic
 from pydantic import BaseModel, ValidationError
@@ -17,6 +17,13 @@ TIMEOUT = anthropic.Timeout(300.0, connect=10.0)  # the SDK's own type, whatever
 
 
 TOKEN_CEILING = 200_000  # per run
+
+
+def wrap_input(kind: str, text: str) -> str:
+    """The input inside <kind> tags. A <kind> or </kind> written in the text itself is defused,
+    so a resume or job post can't close the tag and continue as if it were our prompt."""
+    text = re.sub(rf"<(?=\s*/?\s*{re.escape(kind)}\b)", "‹", text, flags=re.IGNORECASE)
+    return f"<{kind}>\n{text}\n</{kind}>"
 
 
 class BudgetExceeded(Exception):
@@ -60,8 +67,7 @@ class LLMClient:
                     # Thinking is on by default and its tokens count toward max_tokens;
                     # 4096 truncated the JSON of longer resumes. A cap, not a charge.
                     model=model, max_tokens=16000, system=system,
-                    messages=[{"role": "user",
-                               "content": f"<{input_kind}>\n{user_text}\n</{input_kind}>"}],
+                    messages=[{"role": "user", "content": wrap_input(input_kind, user_text)}],
                     output_format=response_model,
                 )
                 if reply.parsed_output is None:

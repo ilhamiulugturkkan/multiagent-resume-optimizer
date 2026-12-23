@@ -1,8 +1,6 @@
 # Local development only. Production uses AWS (RDS, ECS).
 #   docker compose up -d --wait db    just the database, for the API on this machine
 #   docker compose up --build         database, migrations and the API in containers
-x-db-url: &db-url postgresql://resume:resume@db:5432/resume
-
 services:
   db:
     image: postgres:17
@@ -23,7 +21,9 @@ services:
     build: .
     command: ["python", "-m", "backend.api.migrate"]
     environment:
-      DATABASE_URL: *db-url
+      DATABASE_URL: postgresql://resume:resume@db:5432/resume  # owns the tables
+      APP_DB_USER: resume_app  # created here for the API: rows only, no table changes
+      APP_DB_PASSWORD: resume_app  # local only
     depends_on:
       db:
         condition: service_healthy
@@ -32,7 +32,7 @@ services:
     build: .
     # Named variables only, from .env: CLERK_SECRET_KEY stays out of the container
     environment:
-      DATABASE_URL: *db-url
+      DATABASE_URL: postgresql://resume_app:resume_app@db:5432/resume
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:?set it in .env}
       CLERK_ISSUER: ${CLERK_ISSUER:?set it in .env}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:?set it in .env}
@@ -41,6 +41,7 @@ services:
       RUNS_PER_DAY: ${RUNS_PER_DAY:-30}
       REQUESTS_PER_MINUTE: ${REQUESTS_PER_MINUTE:-120}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      DEV_MODE: ${DEV_MODE:-false}
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:

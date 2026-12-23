@@ -41,7 +41,7 @@ export type MatchStatus = "matched" | "weak" | "missing";
 // What a finished run did: GET /runs/{id} once it's done.
 export type RunReport = {
   score_before: number;
-  score_after: number | null; // null for runs finished before the final rescore existed
+  score_after: number | null; // null if the final scoring failed
   requirements: { text: string; kind: "hard" | "soft"; must: boolean; before: MatchStatus; after: MatchStatus; why: string[] }[];
   changes: { before: string[]; after: string; how: "approved" | "auto"; for: string[] }[];
   declined: { before: string[]; rewrite: string; why: string[] }[]; // the user kept the original

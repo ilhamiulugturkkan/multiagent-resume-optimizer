@@ -129,9 +129,12 @@ class RunManager:
         token = log_run_id.set(run_id)  # every log line from this run carries its id
         meter = None
         try:
-            # A new client per call: its token ceiling is the budget. After the decisions, only the
-            # final rescore calls the LLM.
-            context = PipelineContext(llm=self.llm_factory())
+            # A new client per call, starting from what the run already used: the token ceiling
+            # covers the whole run, restarts included.
+            llm = self.llm_factory()
+            if run := self.store.get(run_id):
+                llm.tokens_used = run.input_tokens + run.output_tokens
+            context = PipelineContext(llm=llm)
             meter = TokenMeter(context.llm)
             # subgraphs=True also streams the nodes inside the review subgraph
             for _, chunk in self.graph.stream(graph_input, self._config(run_id), context=context,

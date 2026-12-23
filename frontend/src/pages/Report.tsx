@@ -61,7 +61,7 @@ export function Report({ report }: { report: RunReport }) {
         {report.score_after !== null && <ScoreBar label="AFTER" value={after} tone="after" />}
       </div>
       <p className="report__verdict">
-        {report.score_after === null ? "This run finished before final scoring was added, so only the first score is shown."
+        {report.score_after === null ? "The final version couldn't be scored, so only the first score is shown."
           : delta > 0 ? `Up ${delta} points: the rewrites made more of your real experience visible to this job.`
           : delta < 0 ? `Down ${-delta} points: on the final wording, Gap Analyzer judged some requirements a weaker match. Check the list below.`
           : "Same score: the rewrites read better, but every requirement kept the match it had."}

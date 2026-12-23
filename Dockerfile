@@ -1,5 +1,6 @@
 # The API image. No secrets inside: every setting comes from the environment at run time.
-FROM python:3.11.18-slim-trixie
+# Pinned by digest: the tag could point to another image tomorrow. Dependabot updates both.
+FROM python:3.11.18-slim-trixie@sha256:d53230baf257e695b3d3096b8bfe47bb24ebde171eb74b9d3c5164cf017849cf
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -14,7 +15,9 @@ RUN apt-get update \
 # Dependencies before the code: a code change doesn't reinstall them
 WORKDIR /app
 COPY requirements.txt .
-RUN pip install -r requirements.txt
+# Then remove the installers: the app never uses them, and they carry their own vulnerabilities
+RUN pip install --require-hashes -r requirements.txt \
+    && pip uninstall -y setuptools wheel pip
 
 COPY alembic.ini .
 COPY backend ./backend

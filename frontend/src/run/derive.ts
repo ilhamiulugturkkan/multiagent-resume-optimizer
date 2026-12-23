@@ -128,6 +128,9 @@ function lineFor(e: ProgressEvent, events: ProgressEvent[]): Line | null {
     case "assemble":
       return { speaker: "assembler", text: "Built. Bullets and sections are reordered for this job. Gap Analyzer, score the final version." };
     case "rescore": {
+      if (e.data.score === undefined) {
+        return { speaker: "gap", text: "I couldn't score the final version this time. Your resume is ready, and the report below shows what changed." };
+      }
       const before = num(events.find((x) => x.node === "gap_analyzer"), "score"), after = num(e, "score");
       return { speaker: "gap", text: after === before
         ? `Final score: ${after}/100, the same as before. The rewrites read better but didn't change which requirements you meet. Full report below.`

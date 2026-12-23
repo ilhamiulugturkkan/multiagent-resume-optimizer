@@ -9,7 +9,7 @@ from backend.api.runs import LOST_ERROR, MAX_RECOVERIES, REPEATED_ERROR, RunMana
 from backend.graph.pipeline import build_graph, checkpoint_serde
 from backend.llm.client import FakeLLMClient
 from test_api import Inline
-from test_graph import JOB_TEXT, _pdf, bad, fake_llm, ok, rev
+from test_graph import RescoreFails, JOB_TEXT, _pdf, bad, fake_llm, ok, rev
 
 NODES = ["gap_analyzer", "rewriter", "critic", "finalize", "confirm", "assemble", "rescore"]
 
@@ -137,3 +137,22 @@ def test_cleanup_prunes_old_quota_days(store):
     store.take_run_quota("alice", 1, 10, day="2026-12-01")
     store.prune_usage("2026-12-18")
     assert store.take_run_quota("alice", 1, 10, day="2026-12-01") is None  # the count was gone
+
+
+def test_the_token_ceiling_covers_the_whole_run_not_each_restart(server, sample_resume, sample_job):
+    first = paused_llm(sample_resume, sample_job)
+    first.tokens_per_call = (100, 10)
+    runs = server(first)
+    run_id = start(runs)
+    used = runs.store.get(run_id)
+    second = fake_llm(sample_resume, sample_job)
+    server(second).decide(run_id, {"rw0": True})  # a new client, like after a restart
+    assert second.tokens_used == used.input_tokens + used.output_tokens > 0
+
+
+def test_a_run_finishes_when_only_the_final_score_fails(server, sample_resume, sample_job):
+    runs = server(fake_llm(sample_resume, sample_job, critic=[ok("rw0")], cls=RescoreFails))
+    run_id = start(runs)
+    assert runs.store.get(run_id).status == "done"
+    last = runs.store.events_from(run_id, 0)[-1][1]
+    assert last["message"] == "final score unavailable" and "score" not in last["data"]
