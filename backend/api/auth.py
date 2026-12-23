@@ -20,9 +20,10 @@ class AuthError(Exception):
 
 class ClerkVerifier:
     def __init__(self, issuer: str, authorized_parties: tuple[str, ...],
-                 key_for: Callable[[str], object] | None = None):
+                 key_for: Callable[[str], object] | None = None, require_azp: bool = True):
         self.issuer = issuer.rstrip("/")
         self.authorized_parties = set(authorized_parties)
+        self.require_azp = require_azp
         if key_for is None:  # Clerk's public keys, fetched once and cached; tests pass their own
             jwks = jwt.PyJWKClient(f"{self.issuer}/.well-known/jwks.json", cache_keys=True,
                                    lifespan=3600, timeout=5)
@@ -41,8 +42,9 @@ class ClerkVerifier:
             logger.info("rejected token: %s", e)
             raise AuthError from e
         # azp: the origin the token was issued to. Stops a token from another site being reused.
+        # Browser tokens always have it; ones from scripts.dev_token don't (DEV_MODE accepts them).
         azp = claims.get("azp")
-        if azp is not None and azp not in self.authorized_parties:
+        if (azp is not None or self.require_azp) and azp not in self.authorized_parties:
             logger.info("rejected token: azp %r", azp)
             raise AuthError
         if claims.get("sts") == "pending":  # signed in but the session isn't finished

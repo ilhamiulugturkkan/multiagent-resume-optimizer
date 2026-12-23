@@ -1,4 +1,4 @@
-"""Request rate limit per user. In memory, so per server: Step 6 adds AWS WAF in front for
+"""Per-user limits on requests and open streams. In memory, so per server: Step 6 adds AWS WAF in front for
 per-IP limits across servers. The expensive part, starting runs, has database quotas instead."""
 import threading
 import time
@@ -23,3 +23,25 @@ class RateLimiter:
                 return int(hits[0] + 60 - now) + 1
             hits.append(now)
             return 0
+
+
+class StreamLimiter:
+    """Progress streams one user may hold open at once: each polls the database until it ends."""
+
+    def __init__(self, per_user: int):
+        self.per_user = per_user
+        self._open: dict[str, int] = {}
+        self._lock = threading.Lock()
+
+    def acquire(self, user: str) -> bool:
+        with self._lock:
+            if self._open.get(user, 0) >= self.per_user:
+                return False
+            self._open[user] = self._open.get(user, 0) + 1
+            return True
+
+    def release(self, user: str) -> None:
+        with self._lock:
+            self._open[user] -= 1
+            if not self._open[user]:
+                del self._open[user]
