@@ -69,15 +69,16 @@ resource "azurerm_linux_virtual_machine" "server" {
   }
 }
 
-# The server can read these two secrets and nothing else. Not the database admin password.
-resource "azurerm_role_assignment" "server_secrets" {
-  for_each = {
-    anthropic = azurerm_key_vault_secret.anthropic.resource_versionless_id
-    db_app    = azurerm_key_vault_secret.db_app.resource_versionless_id
-  }
-
-  scope                = each.value
+# The server can read this one secret and nothing else in the vault
+resource "azurerm_role_assignment" "server_anthropic_key" {
+  scope                = azurerm_key_vault_secret.anthropic.resource_versionless_id
   role_definition_name = "Key Vault Secrets User"
   principal_id         = azurerm_linux_virtual_machine.server.identity[0].principal_id
   principal_type       = "ServicePrincipal"
+}
+
+# Renamed, not replaced
+moved {
+  from = azurerm_role_assignment.server_secrets["anthropic"]
+  to   = azurerm_role_assignment.server_anthropic_key
 }
