@@ -39,3 +39,28 @@ ephemeral "azurerm_key_vault_secret" "db_admin" {
   name         = azurerm_key_vault_secret.db_admin.name
   key_vault_id = azurerm_key_vault_secret.db_admin.key_vault_id
 }
+
+# The API's own database user, limited to reading and writing rows
+ephemeral "random_password" "db_app" {
+  length  = 40
+  special = false
+}
+
+resource "azurerm_key_vault_secret" "db_app" {
+  name             = "db-app-password"
+  key_vault_id     = azurerm_key_vault.main.id
+  value_wo         = ephemeral.random_password.db_app.result
+  value_wo_version = 1
+
+  depends_on = [azurerm_role_assignment.my_secrets]
+}
+
+# A placeholder: the real key is set by hand, so it never passes through Terraform
+resource "azurerm_key_vault_secret" "anthropic" {
+  name             = "anthropic-api-key"
+  key_vault_id     = azurerm_key_vault.main.id
+  value_wo         = "set-me"
+  value_wo_version = 1
+
+  depends_on = [azurerm_role_assignment.my_secrets]
+}
