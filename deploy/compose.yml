@@ -1,0 +1,96 @@
+# Production, on the Azure server. deploy.sh sends this file there.
+name: resumeopt
+
+x-hardened: &hardened # no writable files but /tmp, no Linux capabilities, no way to gain rights
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  pids_limit: 256
+
+services:
+  web:
+    <<: *hardened
+    image: ghcr.io/ilhamiulugturkkan/resumeopt-web:${TAG:?}
+    environment:
+      SITE: resumeopt.com
+    ports: ["80:80", "443:443"] # the only open ports
+    networks: [front]
+    volumes:
+      - caddy:/data # certificates: Let's Encrypt limits how often it issues new ones
+    tmpfs: [/tmp, "/config:uid=10002"]
+    mem_limit: 256m
+    depends_on:
+      api:
+        condition: service_healthy
+
+  api:
+    <<: *hardened
+    image: ghcr.io/ilhamiulugturkkan/resumeopt-api:${TAG:?}
+    environment:
+      DATABASE_URL: postgresql://resume_app:${DB_APP_PASSWORD:?}@db:5432/resume
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:?}
+      CLERK_ISSUER: https://clerk.resumeopt.com
+      ALLOWED_ORIGINS: https://resumeopt.com
+      RETENTION_HOURS: 12
+      RUNS_PER_USER_PER_DAY: 3
+      RUNS_PER_DAY: 30
+      FORWARDED_ALLOW_IPS: "*" # trust the caller's word on the visitor's IP: only Caddy can call
+    networks: [front, data]
+    tmpfs: [/tmp]
+    mem_limit: 2560m
+    stop_grace_period: 30s # open progress streams get 20s to finish
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 40s
+      start_interval: 2s
+    depends_on:
+      db:
+        condition: service_healthy
+
+  migrate: # started by hand on each deploy, before the API
+    <<: *hardened
+    profiles: [deploy]
+    restart: "no"
+    image: ghcr.io/ilhamiulugturkkan/resumeopt-api:${TAG:?}
+    command: ["python", "-m", "backend.api.migrate"]
+    environment:
+      DATABASE_URL: postgresql://resume:${DB_OWNER_PASSWORD:?}@db:5432/resume
+      APP_DB_USER: resume_app # rows only, no table changes
+      APP_DB_PASSWORD: ${DB_APP_PASSWORD:?}
+    networks: [data]
+    tmpfs: [/tmp]
+    depends_on:
+      db:
+        condition: service_healthy
+
+  db:
+    <<: *hardened
+    image: postgres:17@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57
+    user: postgres
+    environment:
+      POSTGRES_USER: resume
+      POSTGRES_PASSWORD: ${DB_OWNER_PASSWORD:?}
+      POSTGRES_DB: resume
+    networks: [data]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    tmpfs: [/tmp, "/var/run/postgresql:uid=999,gid=999"]
+    shm_size: 128m
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U resume"]
+      interval: 5s
+      retries: 12
+
+networks:
+  front:
+  data:
+    internal: true # no way in or out: the database can't reach the internet
+
+volumes:
+  caddy:
+  pgdata:

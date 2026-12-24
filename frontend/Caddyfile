@@ -1,0 +1,56 @@
+# The only thing the internet can reach: HTTPS, the website, and /api passed on to FastAPI.
+{
+	admin off
+	servers {
+		protocols h1 h2 # HTTP/3 needs UDP 443, which the firewall blocks
+		timeouts {
+			read_header 10s
+			read_body 1m
+			idle 2m
+		}
+	}
+}
+
+www.{$SITE} {
+	redir https://{$SITE}{uri} permanent
+}
+
+{$SITE} {
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy strict-origin-when-cross-origin
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		# Scripts only from us, Clerk, and Clerk's bot check (Cloudflare)
+		Content-Security-Policy "default-src 'self'; script-src 'self' https://clerk.{$SITE} https://challenges.cloudflare.com; connect-src 'self' https://clerk.{$SITE}; img-src 'self' data: https://img.clerk.com; style-src 'self' 'unsafe-inline'; font-src 'self' data:; worker-src 'self' blob:; frame-src https://challenges.cloudflare.com; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+		-Server
+		defer # last, so these replace the API's own copies
+	}
+
+	handle /api/ready {
+		# checks the database on every call; only for the server itself
+		respond 404
+	}
+	handle_path /api/* {
+		request_body {
+			max_size 6MB
+		}
+		reverse_proxy api:8000
+	}
+
+	# File names carry a hash of their content, so browsers can keep them
+	handle /assets/* {
+		root * /srv
+		encode zstd gzip
+		header Cache-Control "public, max-age=31536000, immutable"
+		file_server
+	}
+	handle {
+		root * /srv
+		encode zstd gzip
+		header Cache-Control no-cache
+		try_files {path} /index.html
+		file_server
+	}
+}
