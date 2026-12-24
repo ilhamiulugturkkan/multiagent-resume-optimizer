@@ -1,0 +1,7 @@
+# State can hold secrets in plain text. The lock file is committed: it pins the provider.
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfplan
+crash*.log
