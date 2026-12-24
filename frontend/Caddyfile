@@ -16,6 +16,32 @@ www.{$SITE} {
 }
 
 {$SITE} {
+	# Page views, for deploy/visits.sh. No full IP address, no run ids, nothing after "?"
+	log {
+		output file /data/visits.log {
+			roll_size 5MiB
+			roll_keep 5
+			roll_keep_for 2160h # 90 days
+		}
+		format filter {
+			request>remote_ip ip_mask 24 48
+			request>client_ip ip_mask 24 48
+			request>remote_port delete
+			request>uri regexp "(\?.*|[0-9a-f]{32}.*)$" ""
+			request>headers>Referer regexp "^(https?://[^/?#]+).*$" "$1"
+			request>headers>Cookie delete
+			request>headers>Authorization delete
+			request>headers>X-Forwarded-For delete
+			request>tls delete
+			resp_headers delete
+		}
+	}
+	@not_a_page not {
+		method GET
+		path / /new /runs/*
+	}
+	log_skip @not_a_page
+
 	header {
 		Strict-Transport-Security "max-age=31536000"
 		X-Content-Type-Options nosniff

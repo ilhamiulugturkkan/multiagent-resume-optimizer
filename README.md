@@ -177,3 +177,5 @@ npm run dev                        # http://localhost:5173
 ## Privacy
 
 Don't commit real resumes. The test set uses only synthetic and self-owned resumes. Never commit `.env` or API keys. The deployed API deletes every run after 12 hours.
+
+The site counts page views on its own server, with no cookies or tracking scripts. It logs a shortened IP address, the browser type and the site a visitor came from, for up to 90 days.
