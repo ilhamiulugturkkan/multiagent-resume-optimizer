@@ -1,13 +1,17 @@
-# Caddy with the built website inside. Run "npm run build" first: it makes dist/.
-FROM caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+# The web server with the built website inside. Run "npm run build" first: it makes dist/.
+FROM golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS build
+WORKDIR /src
+COPY caddy/go.mod caddy/go.sum ./
+RUN go mod download # checked against go.sum
+COPY caddy/main.go .
+RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /caddy . \
+    && mkdir -p /empty
 
-# The binary carries a special right to open port 80, and won't start in a container without
-# capabilities. Docker already lets any user open low ports, so it isn't needed.
-RUN setcap -r /usr/bin/caddy \
-    && adduser -S -u 10002 -H -s /sbin/nologin web \
-    && chown -R 10002 /data /config
-
+# No shell and no packages: only certificates, time zones and an unprivileged user (65532)
+FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+ENV XDG_DATA_HOME=/data XDG_CONFIG_HOME=/config
+COPY --from=build /caddy /usr/bin/caddy
+COPY --from=build --chown=65532:65532 /empty /data
 COPY Caddyfile /etc/caddy/Caddyfile
 COPY dist /srv
-
-USER 10002
+CMD ["/usr/bin/caddy", "run", "--config", "/etc/caddy/Caddyfile"]

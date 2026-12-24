@@ -1,4 +1,5 @@
 # Allow-list: only what the image needs
 *
 !Caddyfile
+!caddy/
 !dist/

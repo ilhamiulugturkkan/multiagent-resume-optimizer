@@ -18,7 +18,7 @@ services:
     networks: [front]
     volumes:
       - caddy:/data # certificates: Let's Encrypt limits how often it issues new ones
-    tmpfs: [/tmp, "/config:uid=10002"]
+    tmpfs: [/tmp, "/config:uid=65532"]
     mem_limit: 256m
     depends_on:
       api:
