@@ -68,9 +68,9 @@ jobs:
           path: ${{ runner.temp }}/api.tar
           retention-days: 1
 
-  frontend:
+  frontend:  # and the web server that carries it
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: frontend
@@ -89,8 +89,8 @@ jobs:
       - run: docker build -t resume-web .
       - name: The web server's settings are valid, and it doesn't run as root
         run: |
-          docker run --rm --cap-drop ALL -e SITE=example.com resume-web caddy validate --config /etc/caddy/Caddyfile
-          test "$(docker run --rm resume-web id -u)" = "10002"
+          docker run --rm --cap-drop ALL -e SITE=example.com resume-web /usr/bin/caddy validate --config /etc/caddy/Caddyfile
+          test "$(docker inspect -f '{{.Config.User}}' resume-web)" = "65532"
       - name: No known high or critical vulnerability that has a fix
         run: |
           docker save resume-web -o "$RUNNER_TEMP/web.tar"
