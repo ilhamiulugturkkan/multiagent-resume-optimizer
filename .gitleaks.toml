@@ -1,0 +1,7 @@
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Clerk publishable keys: public, they ship in the website's code"
+regexTarget = "secret"
+regexes = ['''^pk_(live|test)_[A-Za-z0-9=]+$''']
