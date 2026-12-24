@@ -7,6 +7,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1
 
+# One thread per tesseract process: several scanned PDFs at once would fight over the cores
+ENV OMP_THREAD_LIMIT=1
+
 # tesseract reads image-only resume pages (backend/text_extraction.py)
 RUN apt-get update \
     && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng \

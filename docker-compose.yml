@@ -1,4 +1,4 @@
-# Local development only. Production uses AWS (RDS, ECS).
+# Local development only. Production is deploy/compose.yml.
 #   docker compose up -d --wait db    just the database, for the API on this machine
 #   docker compose up --build         database, migrations and the API in containers
 services:

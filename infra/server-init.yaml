@@ -1,0 +1,46 @@
+#cloud-config
+# Runs once, on the server's first start. Changing this file replaces the server.
+package_update: true
+packages: # from Ubuntu itself, so automatic updates cover them
+  - docker.io
+  - docker-compose-v2
+
+swap: # a cushion if several scanned PDFs arrive at once
+  filename: /swapfile
+  size: 2147483648 # 2 GB
+
+write_files:
+  - path: /etc/docker/daemon.json
+    content: |
+      {"log-driver": "json-file", "log-opts": {"max-size": "10m", "max-file": "3"}}
+
+  # The server's identity can read secrets, and any process can ask Azure for that identity
+  # at these addresses. Containers must not: only the server itself may.
+  - path: /usr/local/sbin/block-metadata
+    permissions: "0755"
+    content: |
+      #!/bin/sh
+      set -eu
+      block() { iptables -C DOCKER-USER "$@" -j DROP 2>/dev/null || iptables -I DOCKER-USER "$@" -j DROP; }
+      block -d 169.254.169.254
+      block -d 168.63.129.16 -p tcp --dport 80
+      block -d 168.63.129.16 -p tcp --dport 32526
+  - path: /etc/systemd/system/block-metadata.service
+    content: |
+      [Unit]
+      Description=Keep containers away from the Azure metadata service
+      After=docker.service
+      Requires=docker.service
+      PartOf=docker.service
+
+      [Service]
+      Type=oneshot
+      RemainAfterExit=yes
+      ExecStart=/usr/local/sbin/block-metadata
+
+      [Install]
+      WantedBy=docker.service multi-user.target
+
+runcmd:
+  - systemctl daemon-reload
+  - systemctl enable --now block-metadata.service

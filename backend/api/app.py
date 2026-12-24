@@ -99,7 +99,11 @@ class Decisions(BaseModel):
 
 def current_user(request: Request,
                  credentials: HTTPAuthorizationCredentials | None = Depends(bearer)) -> str:
-    """The Clerk user id from the Bearer token, after the per-user rate limit."""
+    """The Clerk user id from the Bearer token, after the per-IP and per-user rate limits."""
+    # Before the token: checking a forged one costs work too
+    ip = request.client.host if request.client else "unknown"
+    if wait := request.app.state.ip_limiter.retry_after(ip):
+        raise HTTPException(429, "Too many requests.", headers={"Retry-After": str(wait)})
     if credentials is None:
         raise HTTPException(401, "Not signed in.", headers={"WWW-Authenticate": "Bearer"})
     try:
@@ -190,6 +194,7 @@ def create_app(settings: Settings | None = None, runs: RunManager | None = None,
     app.state.verifier = verifier or ClerkVerifier(settings.clerk_issuer, settings.allowed_origins,
                                                    require_azp=not settings.dev_mode)
     app.state.limiter = RateLimiter(settings.requests_per_minute)
+    app.state.ip_limiter = RateLimiter(settings.requests_per_minute_per_ip)
     app.state.streams = StreamLimiter(STREAMS_PER_USER)
     app.add_middleware(  # only our frontend may call from a browser; no cookies are used
         CORSMiddleware, allow_origins=list(settings.allowed_origins),

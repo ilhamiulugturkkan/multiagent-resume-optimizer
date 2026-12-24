@@ -29,7 +29,7 @@ def settings(**changes) -> Settings:
     """Limits high enough to stay out of the way unless a test lowers one."""
     return replace(Settings(database_url="unused", clerk_issuer=ISSUER, allowed_origins=(ORIGIN,),
                             runs_per_user_per_day=100, runs_per_day=1000,
-                            requests_per_minute=10_000), **changes)
+                            requests_per_minute=10_000, requests_per_minute_per_ip=10_000), **changes)
 
 
 class Inline:
@@ -389,6 +389,15 @@ def test_requests_are_rate_limited_per_user(sample_resume, sample_job, client_fo
     assert [client.get(url, headers=ALICE).status_code for _ in range(3)] == [404, 404, 429]
     assert int(client.get(url, headers=ALICE).headers["retry-after"]) > 0
     assert client.get(url, headers=BOB).status_code == 404
+
+
+def test_requests_are_rate_limited_per_ip_before_the_token_is_checked(sample_resume, sample_job, client_for):
+    client = client_for(fake_llm(sample_resume, sample_job), requests_per_minute_per_ip=2)
+    url, forged = "/runs/" + "0" * 32, {"Authorization": "Bearer forged"}
+    assert [client.get(url, headers=forged).status_code for _ in range(3)] == [401, 401, 429]
+    r = client.get(url, headers=ALICE)  # same address, so a valid token doesn't help
+    assert r.status_code == 429 and int(r.headers["retry-after"]) > 0
+    assert client.get("/health").status_code == 200
 
 
 def test_malformed_run_ids_are_not_found(paused_client):
