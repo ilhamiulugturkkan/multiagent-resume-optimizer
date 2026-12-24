@@ -29,6 +29,11 @@ resource "azurerm_subnet" "database" {
 
   default_outbound_access_enabled = false
 
+  # Azure adds this with the first database; declared here so Terraform doesn't remove it
+  service_endpoint {
+    service = "Microsoft.Storage"
+  }
+
   delegation {
     name = "postgres"
     service_delegation {
