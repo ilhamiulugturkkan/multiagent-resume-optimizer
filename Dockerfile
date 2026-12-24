@@ -1,6 +1,6 @@
 # The API image. No secrets inside: every setting comes from the environment at run time.
 # Pinned by digest: the tag could point to another image tomorrow. Dependabot updates both.
-FROM python:3.11.18-slim-trixie@sha256:d53230baf257e695b3d3096b8bfe47bb24ebde171eb74b9d3c5164cf017849cf
+FROM python:3.15.2-slim-trixie@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
