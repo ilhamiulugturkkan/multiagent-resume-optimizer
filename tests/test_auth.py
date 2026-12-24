@@ -102,6 +102,18 @@ def test_rate_limit_allows_up_to_the_limit_then_says_how_long_to_wait():
     assert limiter.retry_after("alice") == 0
 
 
+def test_rate_limit_forgets_idle_keys(monkeypatch):
+    monkeypatch.setattr("backend.api.limits.MAX_KEYS", 3)
+    now = [1000.0]
+    limiter = RateLimiter(per_minute=1, clock=lambda: now[0])
+    for key in ("a", "b"):
+        limiter.retry_after(key)
+    now[0] += 61
+    limiter.retry_after("c")
+    assert limiter.retry_after("d") == 0 and set(limiter._hits) == {"c", "d"}
+    assert limiter.retry_after("c") > 0  # still counted
+
+
 # ---- settings ----
 def test_missing_settings_fail_at_startup(monkeypatch):
     for name in ("DATABASE_URL", "CLERK_ISSUER", "ALLOWED_ORIGINS"):

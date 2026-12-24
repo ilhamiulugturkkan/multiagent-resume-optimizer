@@ -1,6 +1,6 @@
 """JSON logs, one object per line, and the access log.
 
-Every line carries the request id or run id it belongs to, so CloudWatch can find all
+Every line carries the request id or run id it belongs to, so a search finds all
 lines for one request or one run. Never log tokens, uploads or resume text: exceptions are
 written without their message, because many quote the value that caused them.
 """

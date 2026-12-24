@@ -1,8 +1,11 @@
-"""Per-user limits on requests and open streams. In memory, so per server: Step 6 adds AWS WAF in front for
-per-IP limits across servers. The expensive part, starting runs, has database quotas instead."""
+"""Limits on requests (per IP address and per user) and on open streams. In memory: there is one
+server. The expensive part, starting runs, has database quotas instead."""
 import threading
 import time
 from collections import defaultdict, deque
+
+
+MAX_KEYS = 10_000  # then idle ones are forgotten, so visitors can't fill the memory
 
 
 class RateLimiter:
@@ -16,6 +19,9 @@ class RateLimiter:
         """0 and the request is counted, or seconds to wait (sliding one-minute window)."""
         now = self.clock()
         with self._lock:
+            if len(self._hits) >= MAX_KEYS:
+                self._hits = defaultdict(deque, {k: h for k, h in self._hits.items()
+                                                 if h and h[-1] > now - 60})
             hits = self._hits[key]
             while hits and hits[0] <= now - 60:
                 hits.popleft()

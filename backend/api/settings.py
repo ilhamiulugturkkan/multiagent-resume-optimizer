@@ -15,6 +15,7 @@ class Settings:
     runs_per_user_per_day: int = 3
     runs_per_day: int = 30  # all users together: caps what you pay per day
     requests_per_minute: int = 120  # per user, any endpoint
+    requests_per_minute_per_ip: int = 300  # signed in or not; people can share an address
     dev_mode: bool = False  # /docs, and tokens made by scripts.dev_token; never in production
 
     @classmethod
@@ -32,5 +33,6 @@ class Settings:
             runs_per_user_per_day=int(env.get("RUNS_PER_USER_PER_DAY", "3")),
             runs_per_day=int(env.get("RUNS_PER_DAY", "30")),
             requests_per_minute=int(env.get("REQUESTS_PER_MINUTE", "120")),
+            requests_per_minute_per_ip=int(env.get("REQUESTS_PER_MINUTE_PER_IP", "300")),
             dev_mode=env.get("DEV_MODE", "").strip().lower() == "true",
         )
