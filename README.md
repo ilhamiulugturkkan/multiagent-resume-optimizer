@@ -2,7 +2,7 @@
 
 Give it a resume and a job description. It returns a tailored resume that matches the job better, and it never adds a fact that isn't already in your resume.
 
-> **Status:** the pipeline, the API and the web app are done and run end to end locally. Deployment comes next; the live demo link will be added here.
+> **Live at [resumeopt.com](https://resumeopt.com).** Watch a [sample run](https://resumeopt.com/runs/demo?auto) without signing in, or sign in with GitHub or Google to run your own (3 a day).
 
 ## What it does
 
@@ -57,7 +57,7 @@ A run takes a minute or more, so the API starts it in the background and returns
 | `GET` | `/runs/{id}/resume.docx` | Download the result |
 | `DELETE` | `/runs/{id}` | Delete the run and its saved state |
 | `GET` | `/usage` | Runs you have left today |
-| `GET` | `/health`, `/ready` | Liveness and readiness (database reachable) for the load balancer |
+| `GET` | `/health`, `/ready` | Liveness and readiness (database reachable); `/ready` is not public |
 
 With `DEV_MODE=true`, interactive docs are at `/docs`. They are off in production.
 
@@ -67,16 +67,38 @@ With `DEV_MODE=true`, interactive docs are at `/docs`. They are off in productio
 |---|---|
 | Sign-in | Clerk (GitHub or Google). The API verifies tokens with Clerk's public keys only: RS256 pinned, issuer and authorized party required. It holds no Clerk secret. |
 | Other users' data | Every run belongs to one user; anyone else gets `404`, as if it didn't exist |
-| Cost abuse | Atomic daily quotas per user and in total, a per-user rate limit, a cap on input text, and a token ceiling that covers the whole run, restarts included |
+| Cost abuse | Atomic daily quotas per user and in total, rate limits per IP address and per user, a cap on input text, and a token ceiling that covers the whole run, restarts included |
 | Open connections | At most 5 progress streams per user, each closed after 5 minutes; the frontend reconnects with a fresh token |
 | Malicious uploads | Sign-in is checked before the body is read; size and page limits; PDFs recognized by their bytes, not their name, and read in a separate process with memory and time limits |
 | Prompt injection | Agents have no tools; resume and job text is marked as data and can't close its own tag; code checks every id an agent returns |
 | Browser access | CORS allows only the frontend's origin; no cookies, so no CSRF |
 | Data retention | Runs and their saved state are deleted after 12 hours |
-| Container | Non-root user, read-only filesystem, no Linux capabilities, no secrets in the image; only runtime packages installed |
+| Containers | Non-root users, read-only filesystems, no Linux capabilities, no secrets in the images; only runtime packages installed |
+| Network | Only ports 80 and 443 are open, and SSH is closed; the database has no route to the internet, and only the API and migrations can reach it |
+| Secrets | The Claude key is in Azure Key Vault, and the server's identity can read that one secret; containers can't use that identity. Database passwords are generated on the server and never leave it |
+| Website | HTTPS only, with a content security policy that allows scripts from the site, Clerk and its bot check |
 | Database rights | Migrations run as their own step and create a separate user for the app. It can read and write rows, but not create, change or drop tables |
-| Dependencies | Python packages locked by hash, the base image and CI actions by digest; CI scans the image for vulnerabilities and the git history for secrets; monthly Dependabot updates |
+| Dependencies | Python and Go packages locked by hash, base images and CI actions by digest; CI scans both images for vulnerabilities and the git history for secrets; monthly Dependabot updates |
 | Observability | JSON logs, one line per event, with a request id (returned as `X-Request-ID`) and the run id on every line; tokens and resume text are never logged, and exceptions are logged without their message |
+
+## Deployment
+
+One small Azure server runs three containers. Terraform creates the server, and nothing on it is set up by hand.
+
+```mermaid
+flowchart LR
+    V[Visitor] -->|HTTPS| C[Caddy: website and proxy]
+    C -->|/api| F[FastAPI and the agents]
+    F --> D[(Postgres)]
+    F --> L[Claude API]
+    F -->|public keys| K[Clerk]
+```
+
+1. CI tests the code, builds both images and scans them. On `main`, it then publishes those same images, tagged with the commit.
+2. `deploy/deploy.sh` tells the server which commit to run, through the owner's own Azure login. GitHub holds no Azure credentials.
+3. The server reads the Claude key from Key Vault, pulls the images, runs the migrations and restarts. `deploy/deploy.sh <commit>` goes back to an earlier version.
+
+There are no backups on purpose: runs are deleted after 12 hours.
 
 ## Tech stack
 
@@ -84,7 +106,7 @@ With `DEV_MODE=true`, interactive docs are at `/docs`. They are off in productio
 - **LLM:** Anthropic Claude (Haiku 5.5 and Sonnet 5.5), behind one wrapper with retries, timeouts, and cost logging
 - **Data:** Postgres (pipeline checkpoints, runs, usage)
 - **Auth:** Clerk
-- **Infra:** Docker, GitHub Actions; AWS with Terraform (ECS Fargate, RDS, ALB) in progress
+- **Infra:** Azure with Terraform, Docker Compose, Caddy, GitHub Actions
 - **Frontend:** React, TypeScript, Vite; pixel art drawn as SVG, no UI library
 
 ## Project structure
@@ -102,6 +124,8 @@ backend/
 frontend/         the web app: pages, pixel-art scene, API client
 scripts/          pipeline demo, agent evals, dev token helper
 tests/            pytest suite (SQLite by default, Postgres when available)
+infra/            Terraform: server, network, firewall, key vault
+deploy/           production Compose file, deploy and visit-count scripts
 docs/             decisions and design notes
 Dockerfile, docker-compose.yml
 ```
@@ -178,4 +202,4 @@ npm run dev                        # http://localhost:5173
 
 Don't commit real resumes. The test set uses only synthetic and self-owned resumes. Never commit `.env` or API keys. The deployed API deletes every run after 12 hours.
 
-The site counts page views on its own server, with no cookies or tracking scripts. It logs a shortened IP address, the browser type and the site a visitor came from, for up to 90 days.
+The site counts page views on its own server, with no cookies or tracking scripts. It logs a shortened IP address, the site a visitor came from, and the standard details browsers send, such as their type and language, for up to 90 days.

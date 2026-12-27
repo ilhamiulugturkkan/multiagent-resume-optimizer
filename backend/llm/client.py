@@ -94,7 +94,7 @@ class LLMClient:
         tin = usage.input_tokens if usage else 0
         tout = usage.output_tokens if usage else 0
         p_in, p_out = PRICES[tier]
-        log.info("llm call", extra={  # fields, so CloudWatch can query them
+        log.info("llm call", extra={  # fields, so logs can be searched by them
             "agent": agent, "model": model, "ok": ok,
             "input_tokens": tin, "output_tokens": tout,
             "latency_s": round(time.time() - start, 2),
